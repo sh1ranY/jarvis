@@ -1,4 +1,4 @@
-![Jarvis Memory Engine · 检索与记忆修订](assets/cover.png)
+![Jarvis 检索与记忆修订](assets/cover.jpg)
 
 [English](README.md)
 

@@ -1,4 +1,4 @@
-![Jarvis Memory Engine · 检索与记忆修订](assets/cover.png)
+![Memory Engine: citation-checked search and revision](assets/cover.jpg)
 
 [中文说明](README.zh-CN.md)
 
