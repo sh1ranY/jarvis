@@ -1,0 +1,510 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { rt } from './rt';
+import { Orb } from './Orb';
+import { Board } from './Board';
+import { CardView } from './cards';
+import { Hush } from './Hush';
+import { Settings } from './Settings';
+import type { BoardCard, BrainStatus, Card, DataCardType, OrbState, RtSettings, TodayCard, Turn } from './types';
+
+type Theme = 'auto' | 'light' | 'dark';
+
+const CHIPS: [DataCardType, string][] = [
+  ['today', '今天'],
+  ['study', '学习'],
+  ['deadlines', '接下来'],
+  ['messages', '消息'],
+  ['attention', '注意力'],
+];
+const SILENT_CARDS = new Set(['barge_in', 'briefing_offer', 'citations']);
+const native = () => (window as any).jarvisNative || null;
+
+const captionText = (text: string) => text.replace(/([。！？；…])\s+/g, '$1');
+
+function toTurns(messages: { id: string; role: string; text: string }[]): Turn[] {
+  const out: Turn[] = [];
+  for (const m of messages) {
+    const text = String(m.text || '').trim();
+    if (!text) continue;
+    const last = out[out.length - 1];
+    if (m.role === 'user') out.push({ id: m.id, user: text, reply: '', done: true });
+    else if (m.role === 'assistant') {
+      if (last && !last.reply) last.reply = text;
+      else out.push({ id: m.id, user: '', reply: text, done: true });
+    }
+  }
+  return out;
+}
+
+export function App() {
+  const [state, setState] = useState<OrbState>('offline');
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [earlier, setEarlier] = useState<Turn[]>([]);
+  const [showEarlier, setShowEarlier] = useState(false);
+  const [ignored, setIgnored] = useState<{ text: string } | null>(null);
+  useEffect(() => {
+    if (!ignored) return;
+    const timer = setTimeout(() => setIgnored(null), 8000);
+    return () => clearTimeout(timer);
+  }, [ignored]);
+  const [partial, setPartial] = useState('');
+  const [cards, setCards] = useState<Card[]>([]);
+  const [board, setBoard] = useState<BoardCard | null>(null);
+  const [brain, setBrain] = useState<BrainStatus | null>(null);
+  const [voice, setVoice] = useState('');
+  const [settings, setSettings] = useState<RtSettings>({ idleSec: 180, bargeIn: 'auto' });
+  const [latency, setLatency] = useState<{ ms: number; held: boolean } | null>(null);
+  const [micOn, setMicOn] = useState(false);
+  const [aec, setAec] = useState(false);
+  const [needsGesture, setNeedsGesture] = useState(false);
+  const [toast, setToast] = useState('');
+  const [openSettings, setOpenSettings] = useState(false);
+  const [ambient, setAmbient] = useState<TodayCard | null>(null);
+  const [draft, setDraft] = useState('');
+  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('jarvis.theme') as Theme) || 'auto');
+
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const scroller = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const input = useRef<HTMLInputElement>(null);
+  const toastTimer = useRef(0);
+  const maxCards = rt.hud ? 1 : 3;
+
+  const closeSettings = useCallback(() => setOpenSettings(false), []);
+
+  const closeBoard = useCallback(() => {
+    rt.setBoardOpen(false);
+    setBoard(null);
+  }, []);
+  const wikiRequest = useRef<string | undefined>(undefined);
+  const boardRef = useRef(board);
+  boardRef.current = board;
+
+  const toggleBoard = useCallback(() => {
+    if (boardRef.current) closeBoard();
+    else rt.requestCard('board');
+  }, [closeBoard]);
+
+  const say = useCallback((text: string) => {
+    setToast(text);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(''), 4200);
+  }, []);
+
+  // ── 主题 ────────────────────────────────────────────────────────────────
+  useEffect(() => {
+    if (theme === 'auto') {
+      delete document.documentElement.dataset.theme;
+      localStorage.removeItem('jarvis.theme');
+    } else {
+      document.documentElement.dataset.theme = theme;
+      localStorage.setItem('jarvis.theme', theme);
+    }
+  }, [theme]);
+
+  // ── 实时通道 ─────────────────────────────────────────────────────────────
+  useEffect(() => {
+    const patch = (id: string, fn: (t: Turn) => Turn) =>
+      setTurns((list) => {
+        const i = list.findIndex((t) => t.id === id);
+        if (i < 0) return [...list, fn({ id, user: '', reply: '', done: false })];
+        const next = list.slice();
+        next[i] = fn(next[i]);
+        return next;
+      });
+
+    const off = rt.on((m) => {
+      if (['speech_start', 'partial', 'final', 'user', 'wake'].includes(m.t)) setIgnored(null);
+      switch (m.t) {
+        case 'ignored':
+          setPartial('');
+          setIgnored(m.text ? { text: m.text } : null);
+          break;
+        case '_conn':
+          if (!m.connected) setState('offline');
+          break;
+        case '_mic':
+          setMicOn(!!m.on);
+          setAec(rt.aec);
+          if (m.error) say(m.error);
+          break;
+        case '_audio':
+          setNeedsGesture(!!m.needsGesture);
+          break;
+        case 'ready':
+          setBrain(m.brain);
+          setVoice(m.voice || '');
+          if (m.settings) setSettings(m.settings);
+          break;
+        case 'hello':
+        case 'state':
+          setState(m.state);
+          if (m.state === 'standby' || m.state === 'thinking') setPartial('');
+          break;
+        case 'speech_start':
+          setPartial('…');
+          break;
+        case 'partial':
+        case 'final':
+          if (stateRef.current !== 'standby') setPartial(m.text || '');
+          break;
+        case 'user':
+          setPartial('');
+          stick.current = true;
+          setTurns((list) => [...list.filter((t) => t.id !== m.turn), { id: m.turn, user: m.text, reply: '', done: false }]);
+          break;
+        case 'reply_delta':
+          patch(m.turn, (t) => ({ ...t, reply: t.reply + m.text }));
+          break;
+        case 'reply_done':
+          // 刚开口就被你接着说的话打断：这一轮作废，随后会收到合并后的一句
+          if (m.interrupted && !m.text) setTurns((list) => list.filter((t) => t.id !== m.turn));
+          else patch(m.turn, (t) => ({ ...t, reply: m.text || t.reply, done: true, cut: !!m.interrupted }));
+          break;
+        case 'reply_cut':
+          patch(m.turn, (t) => ({ ...t, reply: m.text || '', done: true, cut: true }));
+          break;
+        case 'card':
+          if (m.card?.type === 'board') {
+            if (m.refresh && !boardRef.current) break; // 刚关掉，晚到的更新不要再弹出来
+            if (!boardRef.current) rt.setBoardOpen(true);
+            const page=wikiRequest.current;
+            wikiRequest.current=undefined;
+            setBoard(page ? {...m.card,analyticsFocus:{view:'wiki',page}} : m.card);
+            break;
+          }
+          if (m.card && !SILENT_CARDS.has(m.card.type)) {
+            setCards((list) => {
+              const at = list.findIndex((c) => c.type === m.card.type);
+              if (m.refresh) return at < 0 ? list : list.map((c, i) => (i === at ? m.card : c)); // 进度更新：原地换，收起来的不再弹
+              return [m.card, ...list.filter((_, i) => i !== at)].slice(0, maxCards);
+            });
+          }
+          break;
+        case 'card_close':
+          if (m.type === 'board' || m.type === 'all') closeBoard();
+          if (m.type !== 'board') setCards((list) => (m.type === 'all' ? [] : list.filter((c) => c.type !== m.type)));
+          break;
+        case 'settings':
+          setSettings(m.settings);
+          break;
+        case 'metrics':
+          if (typeof m.speechEndToFirstAudioMs === 'number') setLatency((l) => ({ ms: m.speechEndToFirstAudioMs, held: l?.held ?? false }));
+          break;
+        case 'turn_metrics':
+          if (typeof m.speechEndToFirstAudioMs === 'number') setLatency({ ms: m.speechEndToFirstAudioMs, held: !!m.heldPhrase });
+          break;
+        case 'brain':
+          setBrain(m as any);
+          break;
+        case 'voice':
+          setVoice(m.current || '');
+          break;
+        case 'tts_error':
+          say('本地语音模型出错，这一句改用系统声音');
+          break;
+      }
+    });
+    rt.connect();
+
+    // 打开就开始收音，待机里听“贾维斯”三个字。没授权过时系统会问一次；
+    // 悬浮窗除外，它只在唤起时收音
+    if (!rt.hud && rt.surfaceActive) void rt.startMic();
+    const unlockOnce = () => rt.unlock();
+    window.addEventListener('pointerdown', unlockOnce, { once: true });
+    window.addEventListener('keydown', unlockOnce, { once: true });
+
+    fetch('/api/conversations?limit=24')
+      .then((r) => r.json())
+      .then((d) => setEarlier(toTurns(d.messages || [])))
+      .catch(() => {});
+    fetch('/api/cards/today')
+      .then((r) => r.json())
+      .then((d) => d.card && setAmbient(d.card))
+      .catch(() => {});
+
+    return () => {
+      off();
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+    };
+  }, [say, maxCards, closeBoard]);
+
+  // ── Mac 外壳的接口（悬浮窗、快捷键唤起）───────────────────────────────────
+  useEffect(() => {
+    const w = window as any;
+    const start = async () => {
+      rt.setSurfaceActive(true);
+      await rt.unlock();
+      if (await rt.startMic()) rt.summon();
+    };
+    w.__jarvisStartAutoVoice = start;
+    w.__jarvisStopAutoVoice = () => {
+      rt.stopSpeaking();
+      rt.standby();
+      if (rt.hud) rt.stopMic();
+    };
+    w.__jarvisSetSurfaceActive = (a: boolean) => rt.setSurfaceActive(!!a);
+    const onSummon = () => start();
+    const onSurface = (e: Event) => rt.setSurfaceActive(!!(e as CustomEvent).detail?.active);
+    const onScreen = () => say('屏幕已截取');
+    window.addEventListener('jarvis:summon', onSummon);
+    window.addEventListener('jarvis:surface-active', onSurface);
+    window.addEventListener('jarvis:screen-captured', onScreen);
+    return () => {
+      window.removeEventListener('jarvis:summon', onSummon);
+      window.removeEventListener('jarvis:surface-active', onSurface);
+      window.removeEventListener('jarvis:screen-captured', onScreen);
+    };
+  }, [say]);
+
+  // ── 操作 ────────────────────────────────────────────────────────────────
+  const onOrb = useCallback(async () => {
+    await rt.unlock();
+    if (!rt.micOn) {
+      if (await rt.startMic()) rt.summon();
+      return;
+    }
+    const st = stateRef.current;
+    if (st === 'standby') rt.summon();
+    else if (st === 'speaking' || st === 'thinking') rt.stopSpeaking();
+    else rt.standby();
+  }, []);
+
+  const toggleCard = useCallback((type: DataCardType) => {
+    setCards((list) => {
+      if (list.some((c) => c.type === type)) return list.filter((c) => c.type !== type);
+      rt.requestCard(type);
+      return list;
+    });
+  }, []);
+
+  const quiet = !!settings.quiet;
+  const quietRef = useRef(quiet);
+  quietRef.current = quiet;
+  const toggleQuiet = useCallback(() => {
+    const on = !quietRef.current;
+    rt.unlock();
+    rt.setQuiet(on);
+    setSettings((s) => ({ ...s, quiet: on }));
+  }, []);
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = draft.trim();
+    if (!text) return;
+    rt.unlock();
+    rt.sendText(text);
+    setDraft('');
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = document.activeElement instanceof HTMLInputElement;
+      if (e.key === 'Escape') {
+        if (openSettings) return;
+        if (stateRef.current === 'speaking' || stateRef.current === 'thinking') rt.stopSpeaking();
+        else if (typing) (document.activeElement as HTMLInputElement).blur();
+        else if (boardRef.current) closeBoard();
+        else setCards([]);
+        return;
+      }
+      if (typing || openSettings || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === '/') {
+        e.preventDefault();
+        input.current?.focus();
+      } else if (e.key === '0') toggleBoard();
+      else if (e.key === 'm' || e.key === 'M') toggleQuiet();
+      else if (/^[1-5]$/.test(e.key)) toggleCard(CHIPS[+e.key - 1][0]);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [openSettings, toggleCard, toggleBoard, toggleQuiet, closeBoard]);
+
+  // ── 字幕滚动：你没往上翻，就一直跟着最新的一句 ──────────────────────────────
+  useEffect(() => {
+    const el = scroller.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [turns, partial, ignored, showEarlier, cards.length]);
+
+  const onScroll = () => {
+    const el = scroller.current;
+    if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
+
+  const shown = showEarlier ? [...earlier.filter((e) => !turns.some((t) => t.id === e.id)), ...turns] : turns;
+  const talking = shown.length > 0 || !!partial || !!ignored;
+  const hasCards = cards.length > 0;
+
+  const canBarge = micOn && settings.bargeIn !== 'off' && (aec || settings.bargeIn === 'on');
+  const label =
+    state === 'offline'
+      ? '正在连接'
+      : state === 'thinking'
+        ? '想一下'
+        : state === 'speaking'
+          ? canBarge
+            ? '跟我说话我就停'
+            : '点一下打断'
+          : !micOn
+            ? '点一下，开始说话'
+            : state === 'standby'
+              ? '叫一声“贾维斯”，或点一下'
+              : quiet
+                ? '在听，只出字'
+                : '在听';
+  const notice = toast && <div className="toast glass" data-thick role="status">{toast}</div>;
+  const hush = <Hush quiet={quiet} speaking={state === 'speaking'} onToggle={toggleQuiet} />;
+
+  return (
+    <div className="app" data-talking={talking ? '1' : undefined} data-cards={hasCards ? '1' : undefined} data-state={state} data-board={board ? '1' : undefined}>
+      <header className="top">
+        <div className="brand">
+          <span className="dot" data-state={state} />
+          <span className="name">贾维斯</span>
+        </div>
+        <div className="top-actions glass">
+          {latency && (
+            <button className="latency" data-held={latency.held ? '1' : undefined} onClick={(e) => { e.currentTarget.focus(); setOpenSettings(true); }} title={latency.held ? '上一句：说完到出声（先说了过渡语）' : '上一句：说完到出声'}>
+              {(latency.ms / 1000).toFixed(1)}
+              <small>秒</small>
+            </button>
+          )}
+          <button className="icon-btn" aria-pressed={micOn} onClick={() => micOn ? rt.stopMic() : void onOrb()}
+            title={micOn ? '关掉麦克风' : '打开麦克风'} aria-label={micOn ? '关掉麦克风' : '打开麦克风'}>
+            <svg viewBox="0 0 20 20" width="17" height="17" aria-hidden>
+              <rect x="7.2" y="2.5" width="5.6" height="9.5" rx="2.8" fill="none" stroke="currentColor" strokeWidth="1.4" />
+              <path d="M4.5 9.5a5.5 5.5 0 0011 0M10 15v2.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              {!micOn && <path d="M3 3l14 14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />}
+            </svg>
+          </button>
+          {rt.hud && native() && (
+            <button className="icon-btn" onClick={() => native().openMainConsole?.()} title="打开主界面" aria-label="打开主界面">
+              <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden>
+                <path d="M11.5 4H16v4.5M16 4l-5.5 5.5M8.5 16H4v-4.5M4 16l5.5-5.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          )}
+          <button className="icon-btn" onClick={(e) => { e.currentTarget.focus(); setOpenSettings(true); }} title="设置" aria-label="设置">
+            <svg viewBox="0 0 20 20" width="17" height="17" aria-hidden>
+              <path d="M3.5 6h6m4 0h3m-13 8h3m4 0h6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              <circle cx="11.5" cy="6" r="2" fill="none" stroke="currentColor" strokeWidth="1.4" />
+              <circle cx="8.5" cy="14" r="2" fill="none" stroke="currentColor" strokeWidth="1.4" />
+            </svg>
+          </button>
+          {rt.hud && native() && (
+            <button className="icon-btn" onClick={() => native().dismissHUD?.()} title="收起" aria-label="收起">
+              <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden>
+                <path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              </svg>
+            </button>
+          )}
+        </div>
+      </header>
+
+      <main className="stage">
+        <div className="voice-col">
+          <div className="orb-wrap">
+            <Orb state={state} themeKey={theme} onClick={onOrb} label={label} />
+            <p className="state-label" aria-live="polite">
+              {needsGesture && !quiet && state !== 'offline' ? '点一下页面，让声音出来' : label}
+            </p>
+            {hush}
+          </div>
+
+          {!talking && ambient && (
+            <div className="ambient">
+              <div className="ambient-exams">
+                {ambient.exams.slice(0, 3).map((e) => (
+                  <span key={e.course}>
+                    <b>{e.daysLeft}</b>天 · {e.course}
+                  </span>
+                ))}
+              </div>
+              {ambient.insights?.[0] && <p>{ambient.insights[0].text}</p>}
+            </div>
+          )}
+
+          <div className="transcript" ref={scroller} onScroll={onScroll}>
+            {earlier.length > 0 && !showEarlier && (
+              <button className="earlier" onClick={() => setShowEarlier(true)}>
+                {talking ? '看之前聊的' : '接着上次聊'}
+              </button>
+            )}
+            {shown.map((t, i) => (
+              <article key={t.id} className="turn" data-latest={i === shown.length - 1 && !partial ? '1' : undefined}>
+                {t.user && <p className="you">{t.user}</p>}
+                {(t.reply || !t.done) && (
+                  <p className="jarvis" data-cut={t.cut ? '1' : undefined}>
+                    {captionText(t.reply)}
+                    {!t.done && <span className="caret" />}
+                    {t.cut && <span className="cut">被打断</span>}
+                  </p>
+                )}
+              </article>
+            ))}
+            {ignored && (
+              <div className="ignored" data-speaking={state === 'speaking' || undefined}>
+                <span title={ignored.text}>没当成跟我说的：{ignored.text}</span>
+                <button onClick={() => { rt.sendText(ignored.text); setIgnored(null); }}>是跟你说的</button>
+              </div>
+            )}
+            {partial && <p className="you live">{partial}</p>}
+          </div>
+        </div>
+
+        {hasCards && (
+          <aside className="cards">
+            {cards.map((c) => (
+              <CardView openWiki={page=>{wikiRequest.current=page;rt.requestCard('board');}} key={c.type} card={c} onClose={() => setCards((list) => list.filter((x) => x.type !== c.type))} />
+            ))}
+          </aside>
+        )}
+      </main>
+
+      {board && !openSettings && <Board notice={notice} card={board} onClose={closeBoard} caption={captionText(partial || shown[shown.length - 1]?.reply || '')} live={!!partial} label={label} state={state} hush={hush} />}
+
+      <footer className="dock">
+        <nav className="chips" aria-label="调出数据">
+          <button className="chip-board glass" data-on={board ? '1' : undefined} aria-haspopup="dialog" onClick={(e) => { e.currentTarget.focus(); toggleBoard(); }} title="也可以直接说“把数据板调出来”，或按 0">
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden>
+              <path d="M2 2h12v12H2zM2 7h12M7 7v7" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" fill="none" />
+            </svg>
+            数据板
+          </button>
+          <div className="toggles glass">{CHIPS.map(([type, name], i) => (
+            <button key={type} aria-pressed={cards.some((c) => c.type === type)} onClick={() => toggleCard(type)} title={`也可以直接说“看看${name}”，或按 ${i + 1}`}>
+              {name}
+            </button>
+          ))}</div>
+        </nav>
+        <form className="ask glass" onClick={(e) => { if (e.target === e.currentTarget) input.current?.focus(); }} onSubmit={submit}>
+          <input ref={input} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="不方便说话时，在这里打字" aria-label="打字提问" enterKeyHint="send" />
+          <button type="submit" disabled={!draft.trim()} aria-label="发送">
+            <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden>
+              <path d="M10 15.5v-11m0 0L5.5 9M10 4.5L14.5 9" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        </form>
+      </footer>
+
+      {!board && !openSettings && notice}
+      {openSettings && (
+        <Settings
+          notice={notice}
+          hush={<Hush flat quiet={quiet} speaking={state === 'speaking'} onToggle={toggleQuiet} />}
+          onClose={closeSettings}
+          brain={brain}
+          currentVoice={voice}
+          settings={settings}
+          onSettings={setSettings}
+          theme={theme}
+          onTheme={setTheme}
+          aec={aec}
+          micOn={micOn}
+        />
+      )}
+    </div>
+  );
+}

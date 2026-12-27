@@ -1,7 +1,8 @@
 import test from 'node:test'
 import { strict as assert } from 'node:assert'
-import { SourceIndex, terms, fuse, inspect, propose, tokens } from '../src/index.js'
-import { sources } from '../examples/sources.js'
+import { SourceIndex, terms, fuse } from '../memory/search.js'
+import { inspect, propose, tokens } from '../memory/review.js'
+import { sources } from './fixtures.js'
 const index=new SourceIndex(sources)
 test.after(()=>index.close())
 const old='The LUMA beacon uses a 40 ms pulse on the indoor bench. 〔bench-01〕'

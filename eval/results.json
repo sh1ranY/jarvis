@@ -1,0 +1,13 @@
+{
+  "note": "Counts measured on the private archive on 26 and 27 December 2026. The questions stay private.",
+  "questions": 81,
+  "sets": {"current state": 24, "random records": 57},
+  "methods": [
+    {"name": "Search only, first version", "correct": 37, "partly": 18, "none": 18, "wrong": 8, "findMs": 129},
+    {"name": "BM25 with a judge model (after SAG2)", "correct": 49, "partly": 8, "none": 16, "wrong": 8, "findMs": 24744},
+    {"name": "Search with 20 full-text results", "correct": 49, "partly": 17, "none": 5, "wrong": 10, "findMs": 93},
+    {"name": "Search and wiki", "correct": 62, "partly": 12, "none": 4, "wrong": 3, "findMs": 106},
+    {"name": "Released system, 57 wiki pages", "correct": 66, "partly": 11, "none": 0, "wrong": 4, "findMs": null}
+  ],
+  "archive": {"files": 18902, "wordPassages": 257404, "vectorPassages": 103503, "wikiPages": 57}
+}

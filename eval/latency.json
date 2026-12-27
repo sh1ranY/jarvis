@@ -1,0 +1,24 @@
+{
+ "machine": "Apple M5",
+ "node": "v24.15.0",
+ "vectors": 103503,
+ "dimensions": 1024,
+ "runs": 30,
+ "float32": {
+  "medianMs": 87.9,
+  "p95Ms": 90.5,
+  "mib": 404.3
+ },
+ "int8": {
+  "medianMs": 89.5,
+  "p95Ms": 97.5,
+  "mib": 101.1
+ },
+ "twoStage": {
+  "medianMs": 4.6,
+  "p95Ms": 7.2,
+  "shortlist": 1500,
+  "mib": 113.7,
+  "scannedFirstMib": 12.6
+ }
+}

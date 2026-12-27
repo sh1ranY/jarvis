@@ -1,0 +1,30 @@
+{
+ "model": "hf:Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf",
+ "files": 69,
+ "passages": 280,
+ "queries": 189,
+ "k": 10,
+ "int8": 0.9984,
+ "twoStage": [
+  {
+   "share": 0.0145,
+   "shortlist": 10,
+   "overlap": 0.6873
+  },
+  {
+   "share": 0.05,
+   "shortlist": 14,
+   "overlap": 0.7889
+  },
+  {
+   "share": 0.1,
+   "shortlist": 28,
+   "overlap": 0.9233
+  },
+  {
+   "share": 0.2,
+   "shortlist": 56,
+   "overlap": 0.981
+  }
+ ]
+}

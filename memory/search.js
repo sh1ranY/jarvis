@@ -1,8 +1,9 @@
 import { DatabaseSync } from 'node:sqlite'
 import { ranks } from './helpers.js'
+import { VectorIndex } from './vectors.mjs'
 
-// The private connectors and vector index are deliberately absent. Build the
-// three rank lists from explicit input, with no filesystem or network fallback.
+// Three rank lists meet here: title vectors, passage vectors and FTS5 words.
+// Without vectors, the lexical list still answers on its own.
 export function terms(input, indexSingles=false) {
   const text = String(input).normalize('NFKC').toLowerCase()
   const words = text.match(/\p{Script=Han}+|[[\p{Letter}\p{Number}]--\p{Script=Han}]+/gv) || []
@@ -15,14 +16,17 @@ export function terms(input, indexSingles=false) {
   }))]
 }
 
-// Preserve zero-based ranks and weights from the working retrieval pipeline.
-export function fuse({ title, body, lexical }) {
+// Reciprocal rank fusion. A title match says most about which file is meant,
+// so it carries the largest weight. The constant keeps early ranks decisive.
+export const WEIGHTS = { title: 1, body: 0.8, lexical: 0.6 }
+export const RANK_CONSTANT = 10
+export function fuse(lists) {
   const aggregate = new Map()
-  for (const [name,list,weight] of [['title',title,1],['body',body,0.8],['lexical',lexical,0.6]]) {
-    for (const [id,i] of ranks(list)) {
+  for (const [name,weight] of Object.entries(WEIGHTS)) {
+    for (const [id,i] of ranks(lists[name] ?? [])) {
       if (!aggregate.has(id)) aggregate.set(id, { id, score:0, contributions:{} })
       const hit = aggregate.get(id)
-      const score = weight / (10 + i)
+      const score = weight / (RANK_CONSTANT + i)
       hit.contributions[name] = score
       hit.score += score
     }
@@ -34,7 +38,10 @@ export class SourceIndex {
   #db = new DatabaseSync(':memory:')
   #byId = new Map()
   #copies = new Map()
-  constructor(records) {
+  #ids = []
+  #vectors
+  // vectors: { titles: {id: number[]}, passages: {id: number[]} }, optional
+  constructor(records, vectors) {
     try {
       this.#db.exec('CREATE VIRTUAL TABLE docs USING fts5(id UNINDEXED, title, body)')
       const insert = this.#db.prepare('INSERT INTO docs(id,title,body) VALUES (?, ?, ?)')
@@ -49,27 +56,42 @@ export class SourceIndex {
         this.#byId.set(id,row)
         if (!this.#copies.has(text)) this.#copies.set(text,[])
         this.#copies.get(text).push(id)
+        this.#ids.push(id)
         insert.run(id,terms(title,true).join(' '),terms(text,true).join(' '))
       }
+      if (vectors) this.#vectors = Object.fromEntries(['titles','passages'].map(k=>[k,new VectorIndex(this.#ids.map(id=>{
+        if (!vectors[k]?.[id]) throw new TypeError('Missing '+k+' vector for '+id)
+        return vectors[k][id]
+      }))]))
     } catch (err) { this.close(); throw err }
   }
   get(id) { return this.#byId.get(id) }
-  search(query,limit=5) {
-    if (typeof query!=='string'||query.length>2048) throw new TypeError('Expected a short text query')
-    if (!Number.isInteger(limit)||limit<1||limit>100) throw new RangeError('Limit must be 1–100')
+  // Every word list in one BM25 query per column, then by how many terms match.
+  lexical(query) {
     const parts = terms(query)
     if (!parts.length) return []
     if (parts.length>64) throw new RangeError('At most 64 distinct search terms')
     const match = this.#db.prepare('SELECT id FROM docs WHERE docs MATCH ? ORDER BY rank, id')
     const expression = parts.map(x=>'"'+x+'"').join(' OR ')
-    const ranked = col => match.all(col+' : ('+expression+')').map(row=>row.id)
-    const title = ranked('title'), body = ranked('body')
-    const lexical = [...new Set([...title,...body])].map(id=>{
+    const found = ['title','body'].flatMap(col=>match.all(col+' : ('+expression+')').map(row=>row.id))
+    return [...new Set(found)].map((id,order)=>{
       const row=this.get(id), tokens=new Set(terms(row.title+' '+row.text,true))
-      return {id,matches:parts.filter(x=>tokens.has(x)).length}
-    }).sort((a,b)=>b.matches-a.matches||a.id.localeCompare(b.id,'en')).map(x=>x.id)
+      return {id,order,matches:parts.filter(x=>tokens.has(x)).length}
+    }).sort((a,b)=>b.matches-a.matches||a.order-b.order).map(x=>x.id)
+  }
+  lists(query,vector) {
+    const lists = { lexical: this.lexical(query) }
+    if (vector&&this.#vectors) {
+      lists.title = this.#vectors.titles.scan(vector,40).map(h=>this.#ids[h.i])
+      lists.body = this.#vectors.passages.nearest(vector,60).map(h=>this.#ids[h.i])
+    }
+    return lists
+  }
+  search(query,limit=5,vector) {
+    if (typeof query!=='string'||query.length>2048) throw new TypeError('Expected a short text query')
+    if (!Number.isInteger(limit)||limit<1||limit>100) throw new RangeError('Limit must be 1–100')
     const seen = new Set(), hits = []
-    for (const hit of fuse({title,body,lexical})) {
+    for (const hit of fuse(this.lists(query,vector))) {
       const doc=this.get(hit.id)
       if (seen.has(doc.text)) continue
       seen.add(doc.text)

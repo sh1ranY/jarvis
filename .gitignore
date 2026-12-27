@@ -1,7 +1,3 @@
-.env*
-.DS_Store
 node_modules/
-*.sqlite*
-*.db*
-local/
-*.log
+.DS_Store
+web/dist/
