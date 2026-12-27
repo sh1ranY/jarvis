@@ -1,0 +1,14 @@
+{
+  "name": "jarvis-memory-engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "In-memory bilingual retrieval and source-checked revision proposals",
+  "type": "module",
+  "exports": "./src/index.js",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "test": "node --test",
+    "demo": "node examples/demo.js",
+    "evaluate": "node examples/evaluate.js"
+  }
+}
