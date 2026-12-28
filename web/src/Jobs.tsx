@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { MotionContext } from './useResultMotion';
 import { rt } from './rt';
 import type { Job, JobsCard } from './types';
 
@@ -48,6 +49,38 @@ function Output({ job, file }: { job: Job; file: Job['changed'][number] }) {
   );
 }
 
+// 只在当前打开的任务实际换状态时落印。后台计秒和重连时不重播，也不虚构百分比。
+function JobStamp({state}:{state:Job['state']}) {
+  const cue=useContext(MotionContext);
+  const previous=useRef(state);
+  const text=useRef<HTMLSpanElement>(null);
+  useLayoutEffect(()=>{
+    const last=previous.current;
+    previous.current=state;
+    if (!text.current?.animate || last===state || cue?.type!=='task' || document.hidden) return;
+    const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+    if (reduced.matches) return;
+    const stamp=text.current.animate([{opacity:0,transform:'translateY(4px)'},{opacity:1,transform:'none'}],
+      {duration:200,easing:'ease-out'});
+    stamp.id='jarvis-task-status';
+    const tick=text.current.querySelector('.job-check')?.animate([{strokeDashoffset:1},{strokeDashoffset:0}],
+      {duration:240,easing:'ease-out'});
+    if (tick) tick.id='jarvis-task-check';
+    const stop=()=>{stamp.cancel();tick?.cancel();};
+    reduced.addEventListener('change',stop,{once:true});
+    return ()=>{reduced.removeEventListener('change',stop);stop();};
+  },[cue,state]);
+  return <span className="job-state" ref={text}>
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      {state==='completed' ? <path className="job-check" pathLength="1" strokeDasharray="1" d="m2.5 8.5 3.7 3.7 7.3-8"/> :
+        state==='failed' ? <path d="m4 4 8 8m0-8-8 8"/> :
+        state==='running' ? <><circle cx="8" cy="8" r="5.7" opacity=".32"/><path d="M8 2.3a5.7 5.7 0 0 1 5.7 5.7"/><circle fill="currentColor" stroke="none" cx="8" cy="8" r="1.7"/></> :
+        <><circle cx="8" cy="8" r="5.7"/><path d={state==='cancelled'?'M5 8h6':state==='queued'?'M8 5v3l2 1':'M6.5 6v4m3-4v4'}/></>}
+    </svg>{STATE[state]}
+  </span>;
+}
+
 function JobRow({ job, now }: { job: Job; now: number }) {
   const working = job.state === 'queued' || job.state === 'running';
   const [all, setAll] = useState(false);
@@ -57,7 +90,7 @@ function JobRow({ job, now }: { job: Job; now: number }) {
     <li className="job" data-state={job.state}>
       <div className="job-head">
         <b>{job.who}</b>
-        <span className="job-state">{STATE[job.state]}</span>
+        <JobStamp state={job.state}/>
         {time ? <span className="dim">{took(time)}</span> : null}
         {working && (
           <button className="job-btn glass-flat" onClick={() => rt.job(job.id, 'cancel')}>

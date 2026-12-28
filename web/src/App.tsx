@@ -1,9 +1,12 @@
+import { ActionReceipt } from './ResultFigures';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { rt } from './rt';
 import { Dictation } from './Dictation';
 import { Orb } from './Orb';
 import { Board } from './Board';
 import { CardView } from './cards';
+import { ResultFlow, type Cue } from './resultMotion';
+import { MotionContext } from './useResultMotion';
 import { Hush } from './Hush';
 import { Settings } from './Settings';
 import type { BoardCard, BrainStatus, Card, DataCardType, OrbState, RtSettings, TodayCard, Turn } from './types';
@@ -51,6 +54,13 @@ export function App() {
   }, [ignored]);
   const [partial, setPartial] = useState('');
   const [cards, setCards] = useState<Card[]>([]);
+  const [flow] = useState(()=>new ResultFlow());
+  const [cue, setCue] = useState<Cue>();
+  const dismiss = useCallback((type:string) => {
+    flow.close(type);
+    setCue(c=>c?.type===type ? undefined : c);
+    setCards(list=>list.filter(c=>c.type!==type));
+  }, [flow]);
   const [board, setBoard] = useState<BoardCard | null>(null);
   const [brain, setBrain] = useState<BrainStatus | null>(null);
   const [voice, setVoice] = useState('');
@@ -78,17 +88,22 @@ export function App() {
   const closeSettings = useCallback(() => setOpenSettings(false), []);
 
   const closeBoard = useCallback(() => {
+    flow.close('board');
+    setCue(c=>c?.type==='board' ? undefined : c);
     rt.setBoardOpen(false);
     setBoard(null);
-  }, []);
+  }, [flow]);
   const wikiRequest = useRef<string | undefined>(undefined);
   const boardRef = useRef(board);
   boardRef.current = board;
 
   const toggleBoard = useCallback(() => {
     if (boardRef.current) closeBoard();
-    else rt.requestCard('board');
-  }, [closeBoard]);
+    else {
+      flow.request('board');
+      rt.requestCard('board');
+    }
+  }, [closeBoard,flow]);
 
   const say = useCallback((text: string) => {
     setToast(text);
@@ -136,7 +151,17 @@ export function App() {
             setTurns(list => list.filter(t => !pending.has(t.id)));
             receipts.current.clear();
           }
-          if (!m.connected) setState('offline');
+          if (!m.connected) {
+            flow.cancel();
+            setCue(undefined);
+            setState('offline');
+          }
+          break;
+        case '_surface':
+          if (!m.active) setCue(undefined);
+          break;
+        case 'flush':
+          setCue(undefined);
           break;
         case '_mic':
           setMicOn(!!m.on);
@@ -164,6 +189,8 @@ export function App() {
           if (stateRef.current !== 'standby') setPartial(m.text || '');
           break;
         case 'user':
+          flow.begin(m.turn, m.text || '');
+          setCue(undefined);
           setPartial('');
           stick.current = true;
           setTurns((list) => [...list.filter((t) => t.id !== m.turn), { id: m.turn, user: m.text, reply: '', done: false }]);
@@ -177,19 +204,28 @@ export function App() {
           if (!m.keep) setTurns(list => list.filter(t => t.id !== m.turn));
           break;
         case 'reply_done':
+          if (m.interrupted && flow.cancel(m.turn)) setCue(undefined);
           if (m.proactive && m.receipt) {
             if (!rt.surfaceActive || document.visibilityState !== 'visible') break;
             receipts.current.set(m.turn, { token: m.receipt, sent: false });
           }
           // 刚开口就被你接着说的话打断：这一轮作废，随后会收到合并后的一句
           if (m.interrupted && !m.text) setTurns((list) => list.filter((t) => t.id !== m.turn));
-          else patch(m.turn, (t) => ({ ...t, reply: m.text || t.reply, done: true, cut: !!m.interrupted }));
+          else patch(m.turn, (t) => ({ ...t, reply: m.text || t.reply, done: true, cut: !!m.interrupted,
+            receipt: !m.interrupted && m.intent==='mac_control' ?
+              (m.confirmed===true?'verified':'unverified') : undefined }));
           break;
         case 'reply_cut':
+          if (flow.cancel(m.turn)) setCue(undefined);
           patch(m.turn, (t) => ({ ...t, reply: m.text || '', done: true, cut: true }));
           break;
-        case 'card':
-          if (m.card?.type === 'board') {
+        case 'card': {
+          if (!m.card || SILENT_CARDS.has(m.card.type)) break;
+          const visible = rt.surfaceActive && !document.hidden && (!boardRef.current || m.card.type==='board');
+          const result = flow.accept({card:m.card, turn:m.turn, refresh:m.refresh}, visible, performance.now());
+          if (result.skip) break;
+          if (result.cue) setCue(result.cue);
+          if (m.card.type === 'board') {
             if (m.refresh && !boardRef.current) break; // 刚关掉，晚到的更新不要再弹出来
             if (!boardRef.current) rt.setBoardOpen(true);
             const page=wikiRequest.current;
@@ -197,17 +233,17 @@ export function App() {
             setBoard(page ? {...m.card,analyticsFocus:{view:'wiki',page}} : m.card);
             break;
           }
-          if (m.card && !SILENT_CARDS.has(m.card.type)) {
-            setCards((list) => {
-              const at = list.findIndex((c) => c.type === m.card.type);
-              if (m.refresh) return at < 0 ? list : list.map((c, i) => (i === at ? m.card : c)); // 进度更新：原地换，收起来的不再弹
-              return [m.card, ...list.filter((_, i) => i !== at)].slice(0, maxCards);
-            });
-          }
+          setCards((list) => {
+            const at = list.findIndex((c) => c.type === m.card.type);
+            if (m.refresh) return at < 0 ? list : list.map((c, i) => (i === at ? m.card : c));
+            return [m.card, ...list.filter((_, i) => i !== at)].slice(0, maxCards);
+          });
           break;
+        }
         case 'card_close':
           if (m.type === 'board' || m.type === 'all') closeBoard();
-          if (m.type !== 'board') setCards((list) => (m.type === 'all' ? [] : list.filter((c) => c.type !== m.type)));
+          if (m.type === 'all') { flow.cancel(); setCue(undefined); setCards([]); }
+          else if (m.type !== 'board') dismiss(m.type);
           break;
         case 'settings':
           setSettings(m.settings);
@@ -229,7 +265,10 @@ export function App() {
           break;
       }
     });
-    const visibility = () => rt.sendSurface();
+    const visibility = () => {
+      if (document.hidden) setCue(undefined);
+      rt.sendSurface();
+    };
     document.addEventListener('visibilitychange', visibility);
     rt.connect();
 
@@ -255,7 +294,7 @@ export function App() {
       window.removeEventListener('pointerdown', unlockOnce);
       window.removeEventListener('keydown', unlockOnce);
     };
-  }, [say, maxCards, closeBoard]);
+  }, [say, maxCards, closeBoard,flow,dismiss]);
 
   // 只有消息已提交到当前可用窗口的对话列表，才发单次回执。回执不代表人看过。
   useEffect(() => {
@@ -310,12 +349,9 @@ export function App() {
   }, []);
 
   const toggleCard = useCallback((type: DataCardType) => {
-    setCards((list) => {
-      if (list.some((c) => c.type === type)) return list.filter((c) => c.type !== type);
-      rt.requestCard(type);
-      return list;
-    });
-  }, []);
+    if (cards.some(c=>c.type===type)) dismiss(type);
+    else { flow.request(type); rt.requestCard(type); }
+  }, [cards, dismiss, flow]);
 
   const quiet = !!settings.quiet;
   const quietRef = useRef(quiet);
@@ -345,7 +381,7 @@ export function App() {
         if (stateRef.current === 'speaking' || stateRef.current === 'thinking') rt.stopSpeaking();
         else if (typing) (document.activeElement as HTMLInputElement).blur();
         else if (boardRef.current) closeBoard();
-        else setCards([]);
+        else { flow.cancel(); setCue(undefined); setCards([]); }
         return;
       }
       if (typing || openSettings || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -396,11 +432,12 @@ export function App() {
   const hush = <Hush quiet={quiet} speaking={state === 'speaking'} onToggle={toggleQuiet} />;
 
   return (
+    <MotionContext.Provider value={cue}>
     <div className="app" data-talking={talking ? '1' : undefined} data-cards={hasCards ? '1' : undefined} data-state={state} data-board={board ? '1' : undefined}>
       <header className="top">
         <div className="brand">
           <span className="dot" data-state={state} />
-          <span className="name">贾维斯</span>
+          <span className="name">贾维斯{window.jarvisSample && <> · 演示</>}</span>
         </div>
         <div className="top-actions glass">
           {latency && (
@@ -475,7 +512,7 @@ export function App() {
                 {t.user && <p className="you">{t.user}</p>}
                 {(t.reply || !t.done) && (
                   <p className="jarvis" data-cut={t.cut ? '1' : undefined}>
-                    {captionText(t.reply)}
+                    <ActionReceipt state={t.receipt}/>{captionText(t.reply)}
                     {!t.done && <span className="caret" />}
                     {t.cut && <span className="cut">被打断</span>}
                   </p>
@@ -495,13 +532,13 @@ export function App() {
         {hasCards && (
           <aside className="cards">
             {cards.map((c) => (
-              <CardView openWiki={page=>{wikiRequest.current=page;rt.requestCard('board');}} key={c.type} card={c} onClose={() => setCards((list) => list.filter((x) => x.type !== c.type))} />
+              <CardView openWiki={page=>{wikiRequest.current=page;rt.requestCard('board');}} key={c.type} card={c} onClose={() => dismiss(c.type)} />
             ))}
           </aside>
         )}
       </main>
 
-      {board && !openSettings && <Board notice={notice} card={board} onClose={closeBoard} caption={captionText(partial || shown[shown.length - 1]?.reply || '')} live={!!partial} label={label} state={state} hush={hush} />}
+      {board && !openSettings && <Board receipt={!partial?shown[shown.length-1]?.receipt:undefined} notice={notice} card={board} onClose={closeBoard} caption={captionText(partial || shown[shown.length - 1]?.reply || '')} live={!!partial} label={label} state={state} hush={hush} />}
 
       <footer className="dock">
         <nav className="chips" aria-label="调出数据">
@@ -518,7 +555,7 @@ export function App() {
           ))}</div>
         </nav>
         <form className="ask glass" onClick={(e) => { if (e.target === e.currentTarget) input.current?.focus(); }} onSubmit={submit}>
-          <input ref={input} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="不方便说话时，在这里打字" aria-label="打字提问" enterKeyHint="send" />
+          <input ref={input} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={window.jarvisSample?'试试输入消息、学习或星图':'不方便说话时，在这里打字'} aria-label="打字提问" enterKeyHint="send" />
           {!rt.hud && (window.jarvisSample || ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)) &&
             <button type="button" className="note-open" aria-haspopup="dialog" title={window.jarvisSample ? '用虚构转写体验编辑，不录音' : '长段听写，转写后再编辑'}
               onClick={e => { e.currentTarget.focus(); setDictating(true); }}>听写</button>}
@@ -552,5 +589,6 @@ export function App() {
         />
       )}
     </div>
+    </MotionContext.Provider>
   );
 }

@@ -5,6 +5,7 @@ export interface Turn {
   user: string;
   reply: string;
   done: boolean;
+  receipt?: 'verified'|'unverified';
   cut?: boolean; // 说到一半被打断
 }
 
@@ -103,16 +104,21 @@ export interface Followup {
 }
 
 export interface ChatDigest {
+  helper?: boolean;
   source: string;
   name: string;
   kind: 'person' | 'group' | 'official';
   n: number;
   lastAt: number;
-  items: { at: number; sender: string; text: string; mentioned?: boolean }[];
+  items: { at: number; sender: string; text: string; mentioned?: boolean; direction?: string }[];
 }
 
 export interface MessagesCard extends CardBase {
   type: 'messages';
+  scope?: 'wechat_history'|'wechat_matches'|'wechat_notifications'|'mail'|'inbox';
+  rooms?: number;
+  sent?: number;
+  received?: number;
   label: string;
   people: number;
   groups: number;

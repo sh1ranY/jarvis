@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AnalyticsSnapshot, AtlasFocus, AtlasHit, AtlasNode } from './types';
 import { PAGE, count, stamp, useBranch, useMedia } from './atlas';
 import { StarMap } from './StarMap';
@@ -22,15 +22,15 @@ function FileActions({node,local,mobile,back,used}:{node:AtlasNode;local:boolean
     } catch { setNote('无法访问，请在本机确认文件仍在可用目录内。'); }
   };
   return <div className="atlas-file">
-    <button className={mobile?'atlas-back glass-flat':'atlas-back glass'} onClick={back}>‹ 返回文件</button>
+    {mobile && <button className="atlas-back glass-flat" onClick={back}>‹ 返回文件</button>}
     <h4>{node.name}</h4>
     <p>{node.format} · {count(node.chunks)} 个按字查的小段</p>
     <p>更新于 {stamp(node.updatedAt)}</p>
-    {node.localFile===false ? <p>这是索引记录，可直接提问。</p> : local ? <div className="atlas-actions">
+    {window.jarvisSample ? <p>这是演示数据，文件只显示索引信息。</p> : node.localFile===false ? <p>这是索引记录，可直接提问。</p> : local ? <div className="atlas-actions">
       <button className="glass-flat" onClick={()=>open('open')}>打开</button>
       <button className="glass-flat" onClick={()=>open('reveal')}>在访达里看</button>
     </div> : <p>打开文件和在访达里查看仅限本机。</p>}
-    {!ask ? <button className="atlas-ask glass-flat" onClick={()=>{setAsk(true);setNote('');}}>拿这份问贾维斯</button> :
+    {window.jarvisSample ? null : !ask ? <button className="atlas-ask glass-flat" onClick={()=>{setAsk(true);setNote('');}}>拿这份问贾维斯</button> :
       <form onSubmit={e=>{
         e.preventDefault();
         if (!rt.connected) {setNote('连接已断开，请稍后重试。');return;}
@@ -60,7 +60,19 @@ export function AtlasExplorer({data,navigation,refresh}:{data:AnalyticsSnapshot;
     setNav(next);
     setOffset(Math.floor((next.position || 0)/pageSize)*pageSize);
   },[pageSize]);
-  useEffect(()=>{go(navigation);},[navigation,go]);
+  // A narrower window changes the page length, not the user's destination.
+  // Re-open only for an actual navigation command. Preserve a picked file and
+  // center its parent page on the same immutable topic offset.
+  const previousLayout=useRef<{navigation:AtlasFocus;pageSize:number}|undefined>(undefined);
+  useLayoutEffect(()=>{
+    const prior=previousLayout.current;
+    previousLayout.current={navigation,pageSize};
+    if (prior?.navigation!==navigation) { go(navigation);return; }
+    if (prior.pageSize===pageSize) return;
+    const anchored=nav.view!=='filter' && file?.parent && file.course ? file : undefined;
+    if (mobile && anchored) setNav({view:'topic',course:anchored.course,topic:anchored.parent});
+    setOffset(start=>Math.floor((anchored?.position ?? start)/pageSize)*pageSize);
+  },[navigation,pageSize,go,mobile,file,nav.view]);
   useEffect(()=>{
     if (previous.current===data.generatedAt) return;
     previous.current=data.generatedAt;
@@ -71,7 +83,7 @@ export function AtlasExplorer({data,navigation,refresh}:{data:AnalyticsSnapshot;
     if (!mobile) go(home);
   },[data,mobile,go]);
   useEffect(()=>rt.on(m=>{
-    if (m.t==='user' || m.t==='speech_start') {setOpened([]);setPulse(null);if (nav.view==='filter') go(home);}
+    if (m.t==='user' && !m.localAction) {setOpened([]);setPulse(null);if (nav.view==='filter') go(home);}
     if (m.t!=='analytics_hits' || !m.hits?.length) return;
     const hits:AtlasHit[]=m.hits;
     setPulse({kind:'查到',hits});
@@ -115,7 +127,7 @@ export function AtlasExplorer({data,navigation,refresh}:{data:AnalyticsSnapshot;
   const rows=useMemo<AtlasNode[]>(()=>{
     if (!parent && !filter) return course && !course.files ? [] : all.slice(offset,offset+pageSize);
     return page?.data?.items || [];
-  },[page,parent,filter,offset,all,course]);
+  },[page,parent,filter,offset,all,course,pageSize]);
   const total=parent || filter ? page?.data?.total || 0 : all.length;
   const pick=useCallback((n:AtlasNode)=>{
     if (n.type==='file') setFile(n);
@@ -128,7 +140,9 @@ export function AtlasExplorer({data,navigation,refresh}:{data:AnalyticsSnapshot;
     return opened.length?hits.map(h=>opened.includes(h.file)?{...h,used:true}:h):hits;
   },[pulse,filter,rows,opened]);
   const high=new Set(highlights.flatMap(h=>[h.file,h.topic,h.course]));
-  const heading=filter?`${nav.term} · ${nav.kind}${page?.data?'，共 '+count(total)+' 份':''}` :
+  const selected=file && data.stars?.find(g=>g.id===file.course);
+  const topicName=selected?.topics.find(t=>t.id===file?.parent)?.name;
+  const heading=selected&&topicName ? selected.name+' · '+topicName : filter?`${nav.term} · ${nav.kind}${page?.data?'，共 '+count(total)+' 份':''}` :
     recent?data.recent.length ? `近 ${data.recentDays} 天，${data.recent[0].name} 的发言片段最多` : `近 ${data.recentDays} 天暂无可归类的对话` :
     topic ? `${topic.name} · ${count(topic.count)} 份` :
     course ? `${course.name} 有 ${count(course.files)} 份资料` :
@@ -151,10 +165,14 @@ export function AtlasExplorer({data,navigation,refresh}:{data:AnalyticsSnapshot;
     </div>
     </>}
     <div className="atlas-workspace" data-inspect={inspect||undefined}>
-      {!mobile && <StarMap data={data} course={filter?undefined:course?.id} hits={highlights}
+      {!mobile && <StarMap data={data} selected={file} course={filter?undefined:course?.id} hits={highlights}
         arrival={pulse?.kind==='新收录'} go={reset} pick={pick} refresh={refresh}/>}
       {inspect && <div className="atlas-inspector">
-        {!mobile && <div className="atlas-trail"><button className="glass" onClick={()=>reset(home)}>‹ 全部资料</button><b>{heading}</b></div>}
+        {!mobile && <div className="atlas-trail">
+          {file ? <button className="glass" onClick={()=>setFile(undefined)}>{parent||filter?'‹ 返回文件':'‹ 返回星图'}</button> :
+            <button className="glass" onClick={()=>reset(home)}>‹ 全部资料</button>}
+          <b>{heading}</b>
+        </div>}
         {file ? <FileActions mobile={mobile} key={file.id} node={file} local={data.local} back={()=>setFile(undefined)} used={()=>setOpened(ids=>ids.includes(file.id)?ids:[...ids,file.id])}/> : <>
           <div className="atlas-list-heading"><b>{filter||nav.topic?'文件':course?'主题':'课程与项目'}</b><span>按字查的小段</span></div>
           {(parent||filter) && !page ? <p>正在读取…</p> : page?.error ? <p role="alert">读不到这一组，<button onClick={()=>go(home)}>返回总览</button></p> :

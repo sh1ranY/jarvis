@@ -10,6 +10,10 @@ The full installation stays on my Mac. Here you can run the interface and test t
 
 **Try a draft.** In the [browser demo](https://sh1rany.github.io/jarvis/demo/), choose **Dictate → Insert sample**, change the sampling interval, then choose **Add to input**. The text waits in the composer until you send it. You can also discard it. This demo uses a sample transcript, leaves the microphone off and keeps your edits in the tab.
 
+**Explore the [library map](https://sh1rany.github.io/jarvis/demo/?scene=map).** Each dot represents a file. Amber marks edits in the seven days before the sample snapshot. Hover to see the file, click for details, scroll to zoom and drag to pan. Choose a section to see its file and passage counts. The vector total covers the entire library. Narrow screens show the same files in a list.
+
+**Try eight responses.** Type `messages`, `sources`, `today`, `deadlines`, `study`, `attention`, `jobs` or `map`. Compare [notifications and email](https://sh1rany.github.io/jarvis/demo/?scene=messages) with [synced chat history](https://sh1rany.github.io/jarvis/demo/?scene=history), which separates sent, received and unknown directions. In [jobs](https://sh1rany.github.io/jarvis/demo/?scene=jobs), changing a sample task updates only that row. These actions stay in the tab. With reduced motion enabled, the results appear immediately.
+
 | ![A conversation beside the Today card](docs/screens/talk.jpg) | ![The library map with six files found by a search](docs/screens/search.jpg) |
 | :--- | :--- |
 | Talking, with today's priorities beside the captions | The library map. Gold lines lead to the files behind an answer. |

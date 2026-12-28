@@ -2,6 +2,7 @@
 // gateway: /api requests and the realtime socket are answered here.
 import {atlasMock,snapshot} from './atlas.mjs'
 import {wikiMock} from './wiki.mjs'
+import {samples,sampleFor} from '../src/sampleRequests.ts'
 
 const NOW=Date.parse('2026-06-14T14:20:00Z'),H=3600e3,D=24*H
 const Clock=Date
@@ -28,31 +29,82 @@ const deadlines={type:'deadlines',title:'Next',date:'2026-06-14',exams,followups
 const attention={type:'attention',title:'Attention',windowDays:14,total:412,latest:'2026-06-14',note:'Assistant conversations only',byProject:[['North Bay',96],['Jarvis',88],['NET204',66],['SYS310',40],['HCI112',31],['Reading',18]].map(([project,n])=>({project,n})),
   days:Array.from({length:14},(_,i)=>({date:new Clock(NOW-(13-i)*D).toISOString().slice(0,10),n:[18,26,9,34,41,22,30,52,37,12,44,29,8,50][i]}))}
 const chat=(source,name,kind,n,ago,text,sender=name)=>({source,name,kind,n,lastAt:NOW-ago,items:[{at:NOW-ago,sender,text}]})
-const messages={type:'messages',title:'Messages',label:'Last 24 hours',people:3,groups:1,total:27,note:'',followups:[],chats:[
+const messages={type:'messages',title:'Messages',scope:'inbox',label:'Last 24 hours',people:3,groups:1,total:27,note:'',followups:[],chats:[
   chat('mail','Yu Fan','person',3,.4*H,'The axis on the tide figure is missing its time zone. Can you resend it tonight?'),
   chat('wechat','Survey group','group',19,1.2*H,'Weather window looks good for Monday.','Lin Cheng'),
-  chat('mail','Harbour office','person',1,3*H,'Your permit extension is ready for collection.')]}
+  chat('mail','Harbour office','person',1,3*H,'Your permit extension is ready for collection.'),
+  chat('wechat','Gu Yan','person',4,6*H,'The spare battery is in the survey kit.')]}
+const history={type:'messages',title:'Message history',scope:'wechat_history',label:'Last 24 hours',
+  people:2,groups:1,total:32,sent:9,received:21,note:'',followups:[],chats:[
+    chat('wechat','Lin Cheng','person',8,.5*H,'The replacement gauge arrived this morning.'),
+    chat('wechat','Survey group','group',19,1.2*H,'Weather window looks good for Monday.','Lin Cheng'),
+    chat('wechat','Gu Yan','person',5,6*H,'The spare battery is in the survey kit.')]}
+const references={type:'references',title:'Buoy calibration',items:[
+  {id:'calibration',title:'Tide staff calibration.pdf',meta:'North Bay · Field notes · p. 4',local:false,
+    snippet:'The post had leaned during the storm. After we tightened the base on 3 May, we compared each reading on the tide staff with the buoy at station A7. The difference stayed below 0.5 cm over a complete tidal cycle. The logger interval and sensor calibration were unchanged.'},
+  {id:'permit',title:'Recheck at A7',mail:true,meta:'Field team · 4 May',local:false,
+    snippet:'The staff and buoy agree again. Keep the original readings and note when the post was fixed.'},
+  {id:'w6',kind:'Wiki',page:'w6',title:'North Bay buoy',local:false,
+    snippet:'The earlier 3 cm offset came from a leaning post.'}]}
 const library={accounts:[],files:snapshot.totals.files,chunks:snapshot.totals.ftsChunks,waitingOcr:2,vectorPct:92,vectorDocs:782,vectorTotal:850,vectorChunks:snapshot.totals.vectorChunks,generatedAt:snapshot.generatedAt,lastSync:'2026-06-14T14:19:00Z'}
 const sources={sources:{notifications:{ok:true,state:'ok'},mail:{ok:true,state:'ok'}},since:NOW-26*H,mode:'live'}
 const board={type:'board',title:'Board',date:'2026-06-14',now:NOW,today,study,deadlines,attention,followups,messages,sources,library}
-const job=o=>({id:String(Math.random()),title:'',who:'Codex',state:'running',doing:'',startedAt:NOW-9000,ms:null,spoken:'',detail:'',note:'',error:'',changed:[],asks:[],...o})
+let jobId=0
+const job=o=>({id:'example-'+(++jobId),title:'',who:'Codex',state:'running',doing:'',startedAt:NOW-9000,ms:null,spoken:'',detail:'',note:'',error:'',changed:[],asks:[],...o})
 const jobs={type:'task',title:'Jobs in hand',jobs:[
   job({title:'Redraw the tide figure with UTC on the axis',doing:'editing plot_tide.py'}),
   job({who:'Claude',state:'awaiting_approval',ms:41000,title:'Tidy the survey folder',changed:[{path:'/demo/README.md',how:'new'},{path:'/demo/raw/tide-march.csv',how:'moved'}],asks:['Delete old-draft.txt']}),
   job({who:'Gemini',state:'completed',ms:8600,title:'Summarise the resurvey',spoken:'The north ridge lost a third of its height, and the inlet moved back 2 m.',detail:'Compared 40 quadrats from April and June.',changed:[{path:'/demo/resurvey.md',how:'new'}]})]}
-const cards={today,study,deadlines,attention,messages,board}
+const cards={today,study,deadlines,attention,messages,board,task:jobs,references}
+// Mutate only the sample state in this tab. No filesystem, service or agent calls.
+function sampleJob({id,act}) {
+  const item=cards.task.jobs.find(j=>j.id===id)
+  if (!item) return
+  const waiting=item.state==='awaiting_approval'
+  if (waiting ? !['approve','reject'].includes(act) : item.state!=='running'||act!=='cancel') return
+  const next={...item,state:act==='approve'?'completed':'cancelled',asks:[],ms:item.ms??NOW-item.startedAt,
+    spoken:act==='approve'?'Approved in the demo. No files were changed.':'Stopped in the demo. No files were changed.'}
+  cards.task={...cards.task,jobs:cards.task.jobs.map(j=>j.id===id?next:j)}
+  if (waiting) {
+    cards.today={...cards.today,awaitingApproval:null}
+    cards.board={...cards.board,today:cards.today}
+    emit({...card(cards.today),refresh:true})
+  }
+  emit({...card(cards.task),refresh:true})
+}
+const results={
+  messages:[messages,'There are 27 notifications and emails across three contacts and one group.'],
+  history:[history,'You sent nine messages and received 21. Two records have no direction.'],
+  sources:[references,'A leaning post caused the offset. Three sources describe the repair.'],
+  today:[today,'Resend the tide figure with the time zone, then review the deadlock diagrams.'],
+  deadlines:[deadlines,'The first exam is SYS310 on 30 June.'],
+  study:[study,'NET204 has the highest accuracy. Review HCI112 first.'],
+  attention:[attention,'North Bay had the most activity, with 96 entries in the past two weeks.'],
+  jobs:[jobs,'One job is running, one needs approval and one has finished.'],
+  map:[{...board,analyticsFocus:{view:'overview'}},'The library map is open.'],
+}
+function sampleTurn(key,turn,text=samples[key].prompt) {
+  let [result,reply]=results[key]
+  if (key==='jobs' && cards.task!==jobs) {
+    result=cards.task
+    const count=state=>result.jobs.filter(j=>j.state===state).length
+    reply=count('running')+' running, '+count('awaiting_approval')+' awaiting approval, '+count('completed')+' completed, '+count('cancelled')+' stopped.'
+  }
+  if (key==='today') result=cards.today
+  if (key==='map') result={...result,today:cards.today}
+  return [{t:'user',turn,text},{t:'card',turn,card:result},{t:'reply_delta',turn,text:reply},{t:'reply_done',turn,text:reply}]
+}
 
 const talk=[['What fixed the offset at the buoy?','A leaning post. After it was tightened on 3 May, the tide staff and the buoy agreed within 0.5 cm across a full cycle.'],
-  ['And what should I do first today?','Resend the tide figure to Yu Fan with the time zone on the axis. Then redo two deadlock diagrams, because SYS310 is 16 days away.']]
+  [samples.today.prompt,'Resend the tide figure to Yu Fan with the time zone on the axis. Then redo two deadlock diagrams, because SYS310 is 16 days away.']]
 const said=([user,reply],i)=>[{t:'user',turn:'t'+i,text:user},{t:'reply_delta',turn:'t'+i,text:reply},{t:'reply_done',turn:'t'+i,text:reply}]
 const card=c=>({t:'card',card:c}),st=state=>({t:'state',state}),mic={t:'_mic',on:true}
 const focusOn=analyticsFocus=>card({...board,analyticsFocus})
 const hits={t:'analytics_hits',hits:[1,2,5,7,9,12].map((position,i)=>({used:i<2,course:'c0',topic:'t00',file:'f00'+position,position}))}
 export const scenes={
-  talk:[mic,...talk.flatMap(said),card(today),st('listening')],
+  talk:[mic,...talk.flatMap(said),{...card(today),turn:'t1'},st('listening')],
   standby:[mic,st('standby')],
-  jobs:[mic,...talk.slice(1).flatMap(said),card(jobs),st('listening')],
-  map:[st('standby'),focusOn({view:'overview'})],
+  ...Object.fromEntries(Object.keys(samples).map(key=>[key,[mic,...sampleTurn(key,'sample-'+key),st('listening')]])),
   search:[mic,st('thinking'),focusOn({view:'overview'}),hits],
   daily:[mic,st('listening'),card(board)],
   wiki:[st('standby'),focusOn({view:'wiki'})],
@@ -89,9 +141,19 @@ window.WebSocket=class {
   send(raw){
     if (typeof raw!=='string') return
     const m=JSON.parse(raw)
-    if (m.t==='card'&&cards[m.type]) setTimeout(()=>emit(card(cards[m.type])),0)
-    if (m.t==='text') { const id='t'+turn++,reply='This is a recorded demo with no model behind it. Try the board: press 0, then open Library or Wiki.'
-      emit({t:'user',turn:id,text:m.text}); setTimeout(()=>{emit({t:'reply_delta',turn:id,text:reply});emit({t:'reply_done',turn:id,text:reply})},500) }
+    if (m.t==='task') return sampleJob(m)
+    if (m.t==='card'&&Object.hasOwn(cards,m.type)) setTimeout(()=>emit(card(cards[m.type])),0)
+    if (m.t==='text') {
+      const id='t'+turn++,key=sampleFor(m.text)
+      if (key) {
+        for (const item of sampleTurn(key,id,m.text)) emit(item)
+        return
+      }
+      const reply='This demo uses sample data. Try typing messages, history, sources, today, deadlines, study, attention, jobs or map.'
+      emit({t:'user',turn:id,text:m.text})
+      emit({t:'reply_delta',turn:id,text:reply})
+      emit({t:'reply_done',turn:id,text:reply})
+    }
   }
 }
 // A second guard against new capture paths in the public sample.
@@ -101,5 +163,6 @@ if (query.has('theme')) localStorage.setItem('jarvis.theme',query.get('theme'))
 const wait=setInterval(()=>{
   if (!document.querySelector('.app')||!window.__jarvisRt) return
   clearInterval(wait)
-  for (const m of scenes[query.get('scene')]??scenes.talk) m.t==='analytics_hits'?setTimeout(()=>emit(m),700):emit(m)
+  const key=query.get('scene')
+  for (const m of Object.hasOwn(scenes,key)?scenes[key]:scenes.talk) m.t==='analytics_hits'?setTimeout(()=>emit(m),700):emit(m)
 },50)

@@ -1,3 +1,4 @@
+import { ActionReceipt } from './ResultFigures';
 import { Slider } from './Glass';
 import { Wiki } from './Wiki';
 import { useModal } from './useModal';
@@ -10,7 +11,7 @@ import type { BoardCard, OrbState } from './types';
  * 完整数据板：平时不出现，说“把数据板调出来”或按 0 才打开。
  * 开着的时候，来了消息、记了事、做了题，网关会把新数据推过来，不用刷新。
  */
-export function Board({ card, onClose, caption, live, label, state, hush, notice }: { card: BoardCard; onClose: () => void; caption: string; live: boolean; label: string; state: OrbState; hush: ReactNode; notice: ReactNode }) {
+export function Board({ receipt, card, onClose, caption, live, label, state, hush, notice }: { receipt?: 'verified'|'unverified'; card: BoardCard; onClose: () => void; caption: string; live: boolean; label: string; state: OrbState; hush: ReactNode; notice: ReactNode }) {
   const root = useModal(onClose);
   const { library, sources } = card;
   const focus=card.analyticsFocus;
@@ -139,7 +140,7 @@ export function Board({ card, onClose, caption, live, label, state, hush, notice
       {caption && (
         <footer className="caption-wrap glass" data-thick>
           <p className="board-caption" data-live={live ? '1' : undefined} aria-live="polite">
-            {caption}
+            <ActionReceipt state={receipt}/>{caption}
           </p>
         </footer>
       )}

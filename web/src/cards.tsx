@@ -1,4 +1,7 @@
-import {useState} from 'react';
+import {useLayoutEffect,useRef,useState} from 'react';
+import { useResultMotion } from './useResultMotion';
+import { useMedia } from './atlas';
+import { Directions, messageScope, SourceMark, Tallies, type ChatFilter } from './ResultFigures';
 import { Jobs } from './Jobs';
 import { rt } from './rt';
 import type { AttentionCard, Card, ChatDigest, CourseStat, DeadlinesCard, Exam, Followup, JobsCard, MessagesCard, StudyCard, TodayCard } from './types';
@@ -97,26 +100,41 @@ function ChatRow({ c, all }: { c: ChatDigest; all: boolean }) {
 }
 
 export function Messages({ card, limit = 40 }: { card: Omit<MessagesCard, 'type'>; limit?: number }) {
-  const main = card.chats.filter((c) => c.kind !== 'official');
+  const narrow=useMedia('(width < 840px)');
+  const [selected,setSelected] = useState<{filter:ChatFilter; key:string; more:boolean}>();
+  const key=[card.scope,card.label,card.title].join('/');
+  const view=selected?.key===key ? selected.filter : 'all';
+  const expanded=selected?.key===key && selected.more;
+  const chats=Array.isArray(card.chats) ? card.chats : [];
+  const main=chats.filter(c=>c.kind!=='official');
+  const list=view==='all' ? main : main.filter(c=>c.kind===view && !c.helper);
+  const known=view==='all' ? card.rooms ?? card.people+card.groups : view==='group' ? card.groups : card.people;
+  const rows=Math.min(list.length,limit);
+  const first=Math.min(rows,narrow ? 2 : 4);
+  const visible=expanded ? rows : first;
+  const extra=Math.max(0,known-rows);
   return (
     <>
-      <p className="lead">
-        {card.total ? (
-          <>
-            <b>{card.people}</b> 个人、<b>{card.groups}</b> 个群，一共 <b>{card.total}</b> 条
-          </>
-        ) : (
-          '没有收到消息'
-        )}
-      </p>
-      {card.followups && card.followups.length > 0 && <Followups items={card.followups} />}
-      <ul className="chats">
-        {main.slice(0, limit).map((c) => (
-          <ChatRow key={`${c.source}:${c.name}`} c={c} all={main.length <= 2} />
-        ))}
-      </ul>
-      {main.length > limit && <p className="dim small">还有 {main.length - limit} 个会话</p>}
-      {card.note && <p className="dim small">{card.note}</p>}
+      <Tallies card={card} main={main} view={view} onChange={filter=>setSelected({key,filter,more:false})}/>
+      <Directions card={card}/>
+      <div className="message-detail">
+        {view==='all' && card.followups && card.followups.length > 0 && <Followups items={card.followups} />}
+        <ul className="chats">
+          {list.slice(0, visible).map((c,i) => (
+            <ChatRow key={c.source+':'+c.name+':'+i} c={c} all={main.length <= 2} />
+          ))}
+        </ul>
+        {rows>first && <button className="more-chats" type="button" aria-expanded={expanded}
+          onClick={()=>setSelected({key,filter:view,more:!expanded})}>
+          {expanded?'收起会话':EN ? (rows-first)+(rows-first===1?' more conversation':' more conversations') : '还有 '+(rows-first)+' 个会话'}
+          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden>
+            <path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" fill="none"/>
+          </svg>
+        </button>}
+        {extra>0 && <p className="dim small">当前列表包含 {rows} 个会话，另有 {extra} 个未列出。</p>}
+        {view==='all' && chats.some(c=>c.kind==='official') && <p className="dim small">总数含公众号，列表只展示个人与群聊。</p>}
+        {card.note && <p className="dim small">{card.note}</p>}
+      </div>
     </>
   );
 }
@@ -335,12 +353,18 @@ const OTHER_TITLE: Record<string, string> = {
 };
 
 export function CardView({ card, onClose, openWiki }: { openWiki:(page:string)=>void; card: Card; onClose: () => void }) {
+  const surface=useResultMotion<HTMLElement>(card.type);
   let body: React.ReactNode = null;
   let meta = '';
   if (card.type === 'references') {
-    body = (card.items as ReferenceItem[]).map((item,i)=>item.kind==='Wiki' && item.page ?
-      <button className="reference wiki-link" key={item.page} onClick={()=>openWiki(item.page!)}><strong>{item.title}</strong> · Wiki</button> :
-      <Reference key={item.id||i} item={item}/>);
+    const items=Array.isArray(card.items) ? (card.items as ReferenceItem[]).filter(i=>i?.title) : [];
+    if (!items.length) return null;
+    const wiki=items.filter(i=>i.kind==='Wiki'&&i.page).length;
+    const mail=items.filter(i=>i.mail).length;
+    const files=items.length-wiki-mail;
+    meta=[files && `${files} 份文件`, mail && `${mail} 封邮件`, wiki && `${wiki} 页 Wiki`].filter(Boolean).join(' · ');
+    body = <div className="source-list">{items.map((item,i)=>
+      <Reference key={item.id||item.page||i} item={item} openWiki={openWiki}/>)}</div>;
   } else if (card.type === 'today') {
     body = <Today card={card as TodayCard} />;
     meta = mdw(card.date);
@@ -354,6 +378,7 @@ export function CardView({ card, onClose, openWiki }: { openWiki:(page:string)=>
     body = <Jobs card={card as JobsCard} />;
   } else if (card.type === 'messages') {
     body = <Messages card={card as MessagesCard} />;
+    meta = messageScope(card as MessagesCard);
   } else if (card.type === 'attention') {
     body = <Attention card={card as AttentionCard} />;
     meta = (card as AttentionCard).latest ? `数据到 ${md((card as AttentionCard).latest)}` : '';
@@ -364,7 +389,7 @@ export function CardView({ card, onClose, openWiki }: { openWiki:(page:string)=>
     body = <p className="other-text">{String(text)}</p>;
   }
   return (
-    <section className="card" data-type={card.type}>
+    <section ref={surface} className="card" data-type={card.type}>
       <header>
         <h3>{card.title || OTHER_TITLE[card.type] || '提示'}</h3>
         <span className="dim">{meta}</span>
@@ -380,7 +405,25 @@ export function CardView({ card, onClose, openWiki }: { openWiki:(page:string)=>
 }
 
 type ReferenceItem = {kind?:string; page?:string; id:string; title:string; meta:string; snippet:string; copies:number; mail:boolean; local:boolean};
-function Reference({item}:{item:ReferenceItem}) {
+function Reference({item,openWiki}:{item:ReferenceItem;openWiki:(page:string)=>void}) {
+  const [more,setMore]=useState(false);
+  const [overflow,change]=useState(false);
+  const sample=useRef<HTMLSpanElement>(null);
+  useLayoutEffect(()=>{
+    const node=sample.current;
+    if (!node) return;
+    const check=()=>{
+      if (node.clientWidth<1) return;
+      const lines=Number.parseFloat(getComputedStyle(node).lineHeight)*2+1;
+      const long=node.scrollHeight>lines;
+      change(long);
+      if(!long)setMore(false);
+    };
+    const resize=new ResizeObserver(check);
+    resize.observe(node);check();
+    return ()=>resize.disconnect();
+  },[item.snippet,overflow]);
+  const wiki=item.kind==='Wiki' && !!item.page;
   const [status,setStatus]=useState('');
   async function act(action:'open'|'reveal') {
     setStatus('');
@@ -390,14 +433,27 @@ function Reference({item}:{item:ReferenceItem}) {
       if ((await response.json()).action==='reveal') setStatus('已在访达里指出');
     } catch { setStatus('无法打开这份资料'); }
   }
-  return <div className="reference">
-    <strong>{item.title}</strong>
-    <div className="dim">{item.meta}{item.copies>0 && ' · 副本 '+item.copies+' 处'}</div>
-    <div className="reference-summary dim">{item.snippet}</div>
-    {item.local && <div className="job-actions">
+  return <div className="reference source-row">
+    <SourceMark kind={wiki?'wiki':item.mail?'mail':'file'}/>
+    <div className="source-copy">
+      {wiki ? <button className="reference wiki-link" onClick={()=>openWiki(item.page!)}><strong>{item.title}</strong> · Wiki</button>
+        : <strong className="source-name">{item.title}</strong>}
+      {!wiki && item.meta && <div className="dim">{item.meta}{item.copies>0 && ' · 副本 '+item.copies+' 处'}</div>}
+      {item.snippet && !overflow && <span className="source-excerpt source-static">
+        <span ref={sample} className="source-text">{item.snippet}</span>
+      </span>}
+      {item.snippet && overflow && <button type="button" className="source-excerpt" aria-expanded={more}
+        title={more?'收起摘录':'展开摘录'} onClick={()=>setMore(!more)}>
+        <span ref={sample} className="source-text">{item.snippet}</span>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden>
+          <path d="M3.5 6 8 10.5 12.5 6" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" fill="none"/>
+        </svg>
+      </button>}
+    {item.local && !wiki && <div className="job-actions">
       <button className="job-btn glass-flat" onClick={()=>act('open')}>{item.mail?'在邮件里打开':'打开'}</button>
       {!item.mail && <button className="job-btn glass-flat" onClick={()=>act('reveal')}>在访达里看</button>}
     </div>}
     {status && <span role="status">{status}</span>}
+    </div>
   </div>;
 }

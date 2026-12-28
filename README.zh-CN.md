@@ -10,6 +10,10 @@
 
 **试试听写草稿。** 打开[在线演示](https://sh1rany.github.io/jarvis/demo/)，点 **Dictate → Insert sample**，把浮标采样间隔改成另一个数，再点 **Add to input**。文字会停在输入框里，等你手动发送。也可以直接丢弃草稿。演示使用虚构转写，麦克风保持关闭，编辑内容留在当前标签页。
 
+**打开[资料星图](https://sh1rany.github.io/jarvis/demo/?scene=map)。** 一点对应一份文件，黄光标记样例快照前七天有改动的文件。悬停看名称，单击看详情，滚轮缩放，拖动平移。选中分区后，文件数和按字检索的分段数随之切换，向量数仍是全库统计。窄屏用分级目录查看同一批资料。
+
+**试八类回答。** 在输入框里输入 `消息`、`来源`、`今天`、`日程`、`学习`、`注意力`、`任务` 或 `星图`。可以对照[通知与邮件](https://sh1rany.github.io/jarvis/demo/?scene=messages)和[同步聊天记录](https://sh1rany.github.io/jarvis/demo/?scene=history)，后者区分发出、收到和方向未知。点[示例任务](https://sh1rany.github.io/jarvis/demo/?scene=jobs)里的操作按钮，只更新对应那一行。所有操作都留在网页里。开启系统的“减少动态效果”后直接显示结果。
+
 | ![对话和旁边的“今天”卡片](docs/screens/talk.jpg) | ![资料星图，查到六份文件](docs/screens/search.jpg) |
 | :--- | :--- |
 | 对话，旁边是今天最该做的事 | 资料星图。金线连到答案用到的文件。 |

@@ -51,6 +51,7 @@
   --jarvis: #8a5a10;
   --warn: #a8432f;
   --shadow: 0 1px 2px rgba(30, 28, 22, 0.04), 0 3px 10px rgba(30, 28, 22, 0.07);
+  --recent: #ffca45;
   --orb-you: 42 112 140;
   --orb-jarvis: 178 118 26;
   --orb-idle: 128 122 110;
@@ -880,7 +881,6 @@ b {
 .job-state {
   color: var(--text-3);
 }
-.job[data-state='running'] .job-state,
 .job[data-state='awaiting_approval'] .job-state {
   color: var(--jarvis);
 }
@@ -1449,8 +1449,10 @@ dialog h2:focus {
   overflow-wrap: anywhere;
 }
 .chat p[data-mentioned] {
-  color: var(--jarvis);
+  color: var(--text);
+  font-weight: var(--w600);
 }
+.chats > .chat:first-child { border-top: 0; }
 
 /* ─ 完整数据板 ─ */
 .board {
@@ -2241,6 +2243,8 @@ dialog h2:focus {
 .sky-foot button + small { margin-top: var(--s8); }
 .sky .sky-label {
   position: absolute;
+  width: max-content;
+  transform: translate(-50%,-50%);
   max-width: 116px;
   padding: 0 var(--s4);
   line-height: var(--lh-title);
@@ -2274,7 +2278,7 @@ dialog h2:focus {
 @media (width < 1101px) {
   .sky-stats > div { display: flex; align-items: baseline; gap: var(--s4); }
   .sky-stats strong { font-size: var(--f22); }
-  .sky-field { top: 44px; height: calc(100% - 96px); }
+  .sky-field { top: 44px; height: calc(100% - 80px - var(--control)); }
   .sky-foot > div { max-width: 48%; }
   .sky-foot button { padding: 0; }
   .sky .sky-label { max-width: 86px; }
@@ -2867,3 +2871,255 @@ dialog h2:focus {
 }
 .note-sheet details { font-size: var(--f13); color: var(--text-2); }
 .note-sheet summary { line-height: var(--control); cursor: pointer; }
+
+/* 真实结果。延续卡片的边线，交互处只移动下划线，不再套一层容器。 */
+.card:is([data-type='messages'],[data-type='references'],[data-type='today'],[data-type='study'],[data-type='deadlines'],[data-type='attention'],[data-type='task']) { animation: none; }
+.tallies {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: var(--s16);
+  border-bottom: 1px solid var(--line);
+  margin-bottom: var(--s12);
+}
+.tally {
+  min-width: 0;
+  min-height: var(--control);
+  position: relative;
+  display: grid;
+  justify-items: start;
+  align-content: start;
+  text-align: left;
+  gap: var(--s4);
+  padding: var(--s4) 0 var(--s16);
+  color: var(--text);
+  transform-origin: left center;
+}
+.tally-number {
+  font-size: var(--f22);
+  font-weight: var(--w600);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--lh-title);
+  letter-spacing: -.025em;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.tally-label {
+  display: inline-flex;
+  gap: var(--s4);
+  align-items: center;
+  color: var(--text-2);
+  line-height: var(--lh-title);
+  font-size: var(--f13);
+}
+.tally-icon { flex: none; }
+.tally[aria-pressed=true] :is(.tally-number,.tally-label), .tally:hover[aria-pressed] .tally-label { color: var(--jarvis); }
+.tally::after {
+  content: '';
+  width: var(--s32);
+  height: 2px;
+  background: var(--jarvis);
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  transform-origin: left;
+  transform: scaleX(0);
+  transition: transform .18s ease-out;
+}
+.tally[aria-pressed=true]::after { transform: scaleX(1); }
+.message-detail .chats:empty { margin-top: 0; }
+.card :is(.track-fill,.bar-fill,.meter-fill) { transform-origin: left center; }
+.card .when { display: inline-block; }
+.source-row {
+  display: grid;
+  grid-template-columns: var(--s32) minmax(0,1fr);
+  gap: var(--s12);
+  align-items: start;
+}
+.source-row + .source-row {
+  border-top: 1px solid var(--line);
+  padding-top: var(--s16);
+}
+.source-symbol { color: var(--text-2); }
+.source-fold { stroke-dasharray: 1; }
+.source-copy { min-width: 0; }
+.source-name, .source-copy > .wiki-link { font-size: var(--f15); font-weight: var(--w600); line-height: var(--lh-title); }
+.source-copy > .wiki-link { padding: 0; text-align: left; }
+.source-row:first-child .source-name, .source-row:first-child .wiki-link { font-size: var(--f17); }
+.source-copy > .dim { font-size: var(--f12); }
+.source-excerpt {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: var(--s8);
+  text-align: left;
+  font-size: var(--f13);
+  line-height: var(--lh-body);
+  min-height: var(--control);
+  color: var(--text-2);
+  padding: var(--s8) 0;
+}
+.source-text { min-width: 0; overflow-wrap: anywhere; }
+.source-excerpt[aria-expanded=false] .source-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.source-excerpt > svg { flex: none; transition: transform .18s ease-out; }
+.source-excerpt[aria-expanded=true] > svg { transform: rotate(180deg); }
+.source-excerpt:hover { color: var(--text); }
+.source-copy .job-actions { flex-wrap: wrap; }
+@media (width < 600px) {
+  .tallies { gap: var(--s8); }
+  .tally { padding-bottom: var(--s12); }
+  .source-row { gap: var(--s8); }
+}
+.job-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s4);
+  white-space: nowrap;
+}
+.more-chats {
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  color: var(--text-2);
+  min-height: var(--control);
+  font-size: var(--f13);
+}
+.more-chats svg {transition:transform .18s ease-out}
+.more-chats[aria-expanded=true] svg {transform:rotate(180deg)}
+.more-chats:hover {color:var(--text)}
+.source-excerpt[aria-expanded=true] {color:var(--text)}
+.directions { margin: var(--s16) 0; }
+.direction-rail {
+  display: flex;
+  height: 4px;
+  background: var(--bg-2);
+  border-radius: var(--r999);
+  overflow: hidden;
+  transform-origin: left;
+}
+.direction-rail i:first-child { background: var(--you); }
+.direction-rail i:nth-child(2) { background: var(--text-3); }
+.direction-key {
+  display: flex;
+  gap: var(--s4) var(--s16);
+  flex-wrap: wrap;
+  margin-top: var(--s8);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--f12);
+  color: var(--text-2);
+}
+.direction-key span:first-child {color: var(--you)}
+
+/* 同一张底图。金色光晕是七天内改动，金线是本轮命中，冷色圈只跟着指针。 */
+.sky-key { display: flex !important; align-items: center; gap: var(--s4); }
+.sky-key i {
+  width: var(--s8); height: var(--s8);
+  border-radius: 50%;
+  background: var(--recent);
+  border: 1px solid var(--jarvis);
+  box-shadow: 0 0 6px var(--recent);
+}
+.star-ring {
+  position: absolute;
+  pointer-events: none;
+  z-index: 2;
+  width: 22px; height: 22px;
+  transform: translate(-50%,-50%);
+  display: grid;
+  place-items: center;
+  color: var(--you);
+}
+.star-ring i,.star-ring b {
+  position: absolute; border-radius: 50%;
+}
+.star-ring i {
+  width: 20px; height: 20px;
+  border: 1.5px solid currentColor;
+  box-shadow: 0 0 0 2px var(--bg),inset 0 0 0 2px var(--bg);
+}
+.star-ring b {width:6px;height:6px;background:currentColor}
+.star-ring[data-recent] b {background:var(--recent);box-shadow:0 0 0 1px var(--jarvis)}
+.sky-tip {
+  z-index: 3;
+  max-width: min(248px,100%);
+  border: 1px solid var(--line);
+  border-radius: var(--r12);
+  font-size: var(--f13);
+  overflow-wrap: anywhere;
+}
+.sky-tip b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.sky-tip small { margin-top: var(--s4); }
+.sky-tip small:last-child { color: var(--text-3); }
+.sky-foot {gap:var(--s12)}
+.sky-foot > div { max-width: 46%; }
+@media (prefers-reduced-motion: no-preference) {
+  .star-ring i { animation: pinpoint .24s cubic-bezier(.2,.82,.24,1) both; }
+  .sky-tip { animation: pin-note .165s ease-out both; }
+}
+@keyframes pinpoint {
+  from {opacity:.22;transform:scale(1.4)}
+  74% {transform:scale(.94)}
+  to {opacity:1;transform:none}
+}
+@keyframes pin-note {
+  from {opacity:.4;transform:translateY(3px)}
+  to {opacity:1;transform:none}
+}
+
+.star-plane { position:absolute; inset:0; transform-origin:0 0; }
+.sky-field[data-aim] .star-map { cursor:pointer; }
+.sky-field .star-map:active { cursor:grabbing; }
+.sky-tip small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.sky-key i { flex:none; }
+.action-receipt { color:var(--text-2); margin-right:var(--s8); vertical-align:-.16em; }
+.action-receipt[data-state="verified"] { color:var(--jarvis); }
+@media (prefers-reduced-motion: no-preference) {
+  .action-receipt[data-state="verified"] path { stroke-dasharray:1; animation:receipt-tick .28s ease-out both; }
+  .atlas-file { animation:pin-note .18s ease-out both; }
+}
+@keyframes receipt-tick { from { stroke-dashoffset:1 } to { stroke-dashoffset:0 } }
+
+.pinned-star {
+  position:absolute;
+  width:26px; height:26px;
+  border-radius:50%;
+  pointer-events:none;
+  color:var(--you);
+  border:1.5px solid currentColor;
+  background:color-mix(in srgb,var(--bg) 72%,transparent);
+  box-shadow:0 0 0 3px var(--bg),0 1px 10px color-mix(in srgb,var(--you) 25%,transparent);
+  transform:translate(-50%,-50%);
+  display:grid;
+  place-items:center;
+}
+.pinned-star i { width:var(--s8); height:var(--s8); border-radius:50%; background:currentColor; }
+.sky[data-panned] :is(.sky-stats,.sky-foot) > div {
+  background:color-mix(in srgb,var(--bg) 96%,transparent);
+  box-shadow:0 0 18px 12px var(--bg);
+}
+.source-excerpt.source-static {
+  display:block;
+  min-height:0;
+  padding-block:var(--s4);
+}
+.source-static .source-text {
+  display:-webkit-box;
+  -webkit-line-clamp:2;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
+}
+.source-excerpt.source-static:hover {color:var(--text-2)}
+@media (prefers-reduced-motion: no-preference) {
+  .pinned-star i { animation:pinpoint .26s ease-out; }
+}
