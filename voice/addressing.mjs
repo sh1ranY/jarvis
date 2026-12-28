@@ -82,6 +82,14 @@ export function follows({ text, saying, asked }) {
   return false;
 }
 
+export function microphones(s, apps = []) {
+  const names = s.local ? apps.filter(a => !/^(贾维斯|jarvis)$/i.test(a) &&
+    (s.native || !/^(Safari|Google Chrome|Chrome|Arc|Firefox|Microsoft Edge|Brave Browser|Chromium|Opera|Vivaldi|Zen)( |$)/i.test(a))) : [];
+  const now = Date.now();
+  s.mics = new Map(names.map(a => [a, s.mics?.get(a) ?? Math.max(now, (s.addressed || 0) + 1)]));
+  return { apps: [...s.mics.keys()], appsNew: [...s.mics.values()].some(at => at > (s.addressed || 0)) };
+}
+
 export const SYSTEM = `主人的电脑上开着语音助手“贾维斯”，麦克风一直在听。每次给你当时的情况和听到的一句话，你判断这句是不是对贾维斯说的。
 
 是（回 1）：叫停、追问、反驳、纠正它，回答它刚问的，要它做事、换个讲法、换个话题，对它刚说的内容表态，跟它闲聊。

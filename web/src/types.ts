@@ -217,6 +217,7 @@ export interface RtSettings {
   quiet?: boolean;
   idleSec: number;
   bargeIn: 'auto' | 'on' | 'off';
+  addressMode?: 'auto' | 'called';
   /** 来消息时念哪些：私聊和点名我的 / 群消息也念 / 都不念 */
   msgVoice?: 'people' | 'all' | 'off';
   /** 思考强度：快而短 / 均衡 / 换强模型答得更详细 */

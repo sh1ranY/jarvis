@@ -1,0 +1,51 @@
+import { buildFtsText } from './chunker.mjs';
+
+// One entry per document, plus subsequent mail passages. Keep the dirty queue
+// durable so interruption between ingestion and atlas publication is harmless.
+export function refreshCatalog(db) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='catalog_fts'").get()) {
+      db.exec(`CREATE VIRTUAL TABLE catalog_fts USING fts5(title,location,project,sender,body,kind);
+        CREATE TABLE catalog_dirty(id INTEGER PRIMARY KEY);
+        INSERT INTO catalog_dirty SELECT rowid FROM chunks WHERE chunk_index=0 OR source_type LIKE 'mail%';
+        CREATE TRIGGER catalog_add AFTER INSERT ON chunks WHEN new.chunk_index=0 OR new.source_type LIKE 'mail%'
+          BEGIN INSERT OR IGNORE INTO catalog_dirty VALUES(new.rowid); END;
+        CREATE TRIGGER catalog_remove AFTER DELETE ON chunks WHEN old.chunk_index=0 OR old.source_type LIKE 'mail%'
+          BEGIN INSERT OR IGNORE INTO catalog_dirty VALUES(old.rowid); END;
+        CREATE TRIGGER catalog_change AFTER UPDATE ON chunks
+          BEGIN INSERT OR IGNORE INTO catalog_dirty VALUES(new.rowid); END;`);
+    }
+    // A copy can have the only meaningful filename. Refresh the canonical
+    // posting when a copy changes, even if no full-text chunk was inserted.
+    db.exec(`CREATE TABLE IF NOT EXISTS catalog_alias(path TEXT PRIMARY KEY,sha TEXT);
+      CREATE TEMP TABLE changed_alias AS
+        SELECT path,content_sha AS sha FROM library_files WHERE status='dup'
+        EXCEPT SELECT path,sha FROM catalog_alias;
+      INSERT INTO changed_alias SELECT path,sha FROM catalog_alias
+        EXCEPT SELECT path,content_sha FROM library_files WHERE status='dup';
+      INSERT OR IGNORE INTO catalog_dirty
+        SELECT c.rowid FROM changed_alias a JOIN library_files f ON f.content_sha=a.sha
+        JOIN chunks c ON c.source_path=f.path WHERE f.status='ok' AND c.chunk_index=0;
+      DELETE FROM catalog_alias WHERE path IN (SELECT path FROM changed_alias);
+      INSERT INTO catalog_alias SELECT path,content_sha FROM library_files
+        WHERE status='dup' AND path IN (SELECT path FROM changed_alias);
+      DROP TABLE changed_alias;`);
+    const aliases=db.prepare(`SELECT d.path,d.source_type FROM library_files f JOIN library_files d
+      ON d.content_sha=f.content_sha WHERE f.path=? AND f.content_sha<>'' AND d.status='dup'`);
+    const put=db.prepare('INSERT OR REPLACE INTO catalog_fts(rowid,title,location,project,sender,body,kind) VALUES(?,?,?,?,?,?,?)');
+    const del=db.prepare('DELETE FROM catalog_fts WHERE rowid=?');
+    for (const r of db.prepare(`SELECT d.id AS rid,c.title,c.source_path,c.project,c.source_type,c.meta_json,c.text
+      FROM catalog_dirty d LEFT JOIN chunks c ON c.rowid=d.id`).iterate()) {
+      if (!r.source_type) { del.run(r.rid); continue; }
+      const mail=r.source_type.startsWith('mail');
+      const meta=mail ? JSON.parse(r.meta_json||'{}') : {};
+      const copies=aliases.all(r.source_path);
+      const kind=r.source_type.replaceAll('_','')+(mail?' correspondence':'')+(meta.hasAttachment?' attached':'')+
+        copies.map(c=>' '+c.source_type.replaceAll('_','')).join('');
+      put.run(r.rid,buildFtsText(r.title),buildFtsText([r.source_path,...copies.map(c=>c.path)].join(' ')),r.project,
+        buildFtsText([meta.sender,meta.address].join(' ')),mail?buildFtsText(r.text):'',kind);
+    }
+    db.exec('DELETE FROM catalog_dirty; COMMIT');
+  } catch (err) { db.exec('ROLLBACK'); throw err; }
+}
