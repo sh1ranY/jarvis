@@ -52,6 +52,7 @@ class JarvisPlayer extends AudioWorkletProcessor {
     this.step = 24000 / sampleRate;
     this.playing = false;
     this.gain = this.target = 1;
+    this.hold = false;
     this.remaining = 0;
     this.blocks = 0;
     this.peak = 0;
@@ -60,6 +61,7 @@ class JarvisPlayer extends AudioWorkletProcessor {
       if (d.begin || d.flush) this.rebuffer = false;
       if (d.flush) {
         this.gain = this.target = 1;
+        this.hold = false;
         this.remaining = 0;
         this.queue = [];
         this.cur = null;
@@ -68,8 +70,10 @@ class JarvisPlayer extends AudioWorkletProcessor {
         if (this.playing) this.port.postMessage({ drained: true });
         this.playing = false;
       } else if (Number.isFinite(d.gain)) {
-        this.target = d.gain;
-        this.remaining = Math.round(sampleRate * 0.06);
+        // 先放轻，持续说话才暂停。短附和后从剩余的那一帧恢复。
+        this.hold = d.hold === true;
+        this.target = this.hold ? 0 : d.gain;
+        this.remaining = Math.round(sampleRate * (this.hold ? 0.012 : 0.06));
       } else if (d.pcm) {
         const a = new Int16Array(d.pcm);
         if (!a.length) return;
@@ -90,6 +94,10 @@ class JarvisPlayer extends AudioWorkletProcessor {
     this.sincePacket += out.length;
     if (this.playing) {
       for (let i = 0; i < out.length; i++) {
+        if (this.hold && !this.remaining) {
+          out.fill(0, i);
+          break;
+        }
         if (!this.cur) this.cur = this.queue.shift();
         const idx = this.pos | 0;
         const frac = this.pos - idx;

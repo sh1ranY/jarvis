@@ -24,6 +24,7 @@ export class Realtime {
   readonly hud = HUD;
   connected = false;
   micOn = false;
+  drafting = false;
   /** 浏览器是否真的开了回声消除。开了，贾维斯说话时你才能直接插话。 */
   aec = false;
   /** 声音被浏览器拦着，要用户点一下页面才能响 */
@@ -61,10 +62,11 @@ export class Realtime {
     if (this.ws && this.ws.readyState <= WebSocket.OPEN) return;
     this.closed = false;
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${location.host}/rt?clientId=${clientId()}&aec=${this.aec ? 1 : 0}&state=standby`);
+    const ws = new WebSocket(`${proto}//${location.host}/rt?clientId=${clientId()}&aec=${this.aec ? 1 : 0}&state=standby&pause=1&notice=1`);
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
     ws.onopen = () => {
+      if (this.ws !== ws) return;
       this.player?.port.postMessage({ gain: 1 });
       this.retry = 0;
       this.connected = true;
@@ -77,8 +79,9 @@ export class Realtime {
       }
     };
     ws.onmessage = (ev) => {
+      if (this.ws !== ws) return;
       if (typeof ev.data !== 'string') {
-        if (this.player && this.surfaceActive && !this.quiet) this.player.port.postMessage({ pcm: ev.data }, [ev.data as ArrayBuffer]);
+        if (this.player && !this.drafting && this.surfaceActive && !this.quiet) this.player.port.postMessage({ pcm: ev.data }, [ev.data as ArrayBuffer]);
         return;
       }
       let msg: Msg;
@@ -87,7 +90,10 @@ export class Realtime {
       } catch {
         return;
       }
-      if (msg.t === 'duck') this.player?.port.postMessage({ gain: msg.on && this.surfaceActive ? 0.35 : 1 });
+      if (msg.t === 'duck') {
+        const duck = !!msg.on && this.surfaceActive;
+        this.player?.port.postMessage({ gain: duck ? 0.35 : 1, hold: duck && !!msg.hold });
+      }
       if (msg.t === 'speak_begin') this.player?.port.postMessage({ begin: true });
       if (msg.t === 'flush') this.player?.port.postMessage({ flush: true });
       if (msg.settings) this.applyQuiet(!!msg.settings.quiet);
@@ -123,7 +129,7 @@ export class Realtime {
     if (!this.ctx) {
       const ctx = new AudioContext({ latencyHint: 'interactive' });
       // 网关让浏览器把它缓存一天：改了 rt-worklet.js 就把 v 加一
-      await ctx.audioWorklet.addModule('rt-worklet.js?v=2');
+      await ctx.audioWorklet.addModule('rt-worklet.js?v=3');
       const player = new AudioWorkletNode(ctx, 'jarvis-player', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] });
       player.port.onmessage = (e) => {
         if (typeof e.data.level === 'number') this.outLevel = e.data.level;
@@ -158,32 +164,44 @@ export class Realtime {
 
   // ── 麦克风 ───────────────────────────────────────────────────────────────
   startMic(): Promise<boolean> {
+    if (this.drafting) return Promise.resolve(false);
+    if (window.jarvisSample) {
+      this.micOn = true;
+      this.emit({ t: '_mic', on: true });
+      return Promise.resolve(true);
+    }
     if (this.micOn) return Promise.resolve(true);
     if (!this.starting) this.starting = this.doStartMic().finally(() => (this.starting = null));
     return this.starting;
   }
 
   private async doStartMic(): Promise<boolean> {
+    let pendingStream: MediaStream | undefined;
     try {
       // 先拿麦克风，再开声音通道：没点过页面时，浏览器只对“正在收音的页面”放行声音，
       // 顺序反过来会一直卡在等你点一下
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
       });
+      pendingStream = stream;
       const ctx = await this.ensureAudio();
+      if (this.drafting) {
+        stream.getTracks().forEach(t => t.stop());
+        return false;
+      }
       const track = stream.getAudioTracks()[0];
       this.aec = track?.getSettings?.().echoCancellation === true;
       const source = ctx.createMediaStreamSource(stream);
       const capture = new AudioWorkletNode(ctx, 'jarvis-capture', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
       capture.port.onmessage = (e) => {
         this.micLevel = e.data.peak || 0;
-        if (this.surfaceActive && this.ws?.readyState === WebSocket.OPEN) this.ws.send(e.data.pcm);
+        if (capture === this.capture && !this.drafting && this.surfaceActive && this.ws?.readyState === WebSocket.OPEN) this.ws.send(e.data.pcm);
       };
       // 接一个音量为 0 的出口，保证各家浏览器都会持续驱动采集节点
       const sink = ctx.createGain();
       sink.gain.value = 0;
       source.connect(capture).connect(sink).connect(ctx.destination);
-      track?.addEventListener('ended', () => this.stopMic());
+      track?.addEventListener('ended', () => { if (this.stream === stream) this.stopMic(); });
       this.stream = stream;
       this.source = source;
       this.capture = capture;
@@ -192,6 +210,7 @@ export class Realtime {
       this.emit({ t: '_mic', on: true, aec: this.aec });
       return true;
     } catch (err: any) {
+      pendingStream?.getTracks().forEach(t => t.stop());
       const why = !navigator.mediaDevices ? '这个地址是 http，浏览器不给用麦克风，可以打字' : err?.name === 'NotAllowedError' ? '麦克风没有授权' : `麦克风打不开：${err?.message || err}`;
       this.emit({ t: '_mic', on: false, error: why });
       return false;
@@ -202,6 +221,7 @@ export class Realtime {
     if (!this.micOn) return;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.source?.disconnect();
+    this.capture?.port.close();
     this.capture?.disconnect();
     this.stream = null;
     this.source = null;
@@ -262,8 +282,8 @@ export class Realtime {
   }
 
   /** 告诉网关这个窗口是不是正在用的那个：主动播报（简报、任务完成）只从正在用的窗口出声。 */
-  private sendSurface() {
-    this.send({ t: 'surface', active: this.surfaceActive, native: !!(window as any).jarvisNative });
+  sendSurface() {
+    this.send({ t: 'surface', active: this.surfaceActive, visible: document.visibilityState === 'visible', native: !!(window as any).jarvisNative });
   }
 
   setSurfaceActive(active: boolean) {

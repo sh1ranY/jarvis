@@ -6,7 +6,9 @@
 
 I talk to my Mac, and it answers from 18,902 of my own files. Ask what a colleague last wrote or where a project stands, and the reply names the date and opens the source. It can also hand work to Codex, Claude or Gemini, and it stops to ask before anything is deleted or sent.
 
-The full system stays private because it is tied to my mail and documents. This repository holds the parts that carry the design, with fictional data: retrieval, the checked wiki, turn-taking rules, the command guard and the real interface.
+The full installation stays on my Mac. Here you can run the interface and test the voice, retrieval, wiki and command rules with fictional data. The measurements below describe the installation or the experiments named in each section.
+
+**Try a draft.** In the [browser demo](https://sh1rany.github.io/jarvis/demo/), choose **Dictate → Insert sample**, change the sampling interval, then choose **Add to input**. The text waits in the composer until you send it. You can also discard it. This demo uses a sample transcript, leaves the microphone off and keeps your edits in the tab.
 
 | ![A conversation beside the Today card](docs/screens/talk.jpg) | ![The library map with six files found by a search](docs/screens/search.jpg) |
 | :--- | :--- |
@@ -39,7 +41,7 @@ The full system stays private because it is tied to my mail and documents. This 
 
 These times come from recorded speech played into a test instance on a MacBook Pro M5. The pause before it answers depends on the sentence: 0.45 s after a question or command, 0.67 s after a statement and up to 1.45 s when you trail off with "and then…". The rules are in [`voice/endpoint_policy.py`](voice/endpoint_policy.py).
 
-The microphone stays open, so Jarvis first decides whether a sentence was meant for it. [`voice/addressing.mjs`](voice/addressing.mjs) handles the clear cases: its name, stop phrases, its own voice coming back from the speaker, and questions about what it just said. A small model judges the rest.
+During a live session on my Mac, Jarvis first decides whether a sentence was meant for it. [`voice/addressing.mjs`](voice/addressing.mjs) handles the clear cases: its name, stop phrases, its own voice coming back from the speaker, and questions about what it just said. In the full installation a small classifier helps with ambiguous speech. The public [turn policy](voice/turn-policy.mjs) falls back to rules without the private coefficients.
 
 ## Why these choices
 
@@ -126,17 +128,29 @@ It is a guard against slips. It is not a security boundary, and the private syst
 
 ## Run the public parts
 
-You need Node.js 24 and Python 3. The first two commands need no installation, account or model.
+Use Node.js 24 and Python 3.12. These commands work without accounts, model downloads or a running gateway.
 
 ```sh
-npm run demo       # search, page choice, a checked revision and the guard
-npm test           # 42 tests, plus the end-of-turn rules
-npm run evaluate   # words only against all three lists
+npm run demo           # search, page choice, a checked revision and the guard
+npm run demo:library   # index two fictional plans and ask for a specific edition
+npm test               # Node, browser audio worklet, endpoint rules and document readers
+npm run evaluate       # compare lexical search with the three-list ranking
 ```
+
+The [library example](examples/library.mjs) creates two files called `validation_plan.md`, one for ATLAS2028 and one for ATLAS2029. It checks that the 2029 query finds only that edition and that 2030 returns no match. A plan alone cannot establish that the test ran. The example uses SQLite FTS5 in a temporary directory and removes it on exit.
 
 On 16 fictional questions, exact words alone put a right note in the top three 6 times. All three lists together did so 15 times. The questions were written with the notes, so this shows how the parts work and does not estimate accuracy.
 
-To open the interface with recorded data:
+For the Python voice suite, install NumPy in a virtual environment. The tests use generated audio, simulated device states and injected recognizers. The Mandarin transliteration check requires macOS.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install numpy
+npm run test:voice
+```
+
+To open the interface with fictional data, run the following from the repository root.
 
 ```sh
 cd web && npm ci && npm run demo
@@ -157,9 +171,10 @@ npm run figures                          # redraw the charts from eval/*.json
 
 | Path | Contents |
 | --- | --- |
-| [`memory/`](memory) | Search, vector compression and source checks |
+| [`memory/`](memory) | Explicit folder indexing, edition matching, vector compression and source checks |
 | [`wiki/`](wiki) | Page choice, fact checks and line-by-line revision |
-| [`voice/`](voice) | End-of-turn and addressing rules |
+| [`voice/`](voice) | [Window handoff and drafts](voice/session.mjs), [local recognition](voice/local_asr.py), [sentence playback](voice/sentence_audio.py) and [interruptions](voice/realtime.py) |
+| [`inbox/`](inbox) | Notification filtering and event changes on supplied messages |
 | [`guard/`](guard) | The command guard for agents |
 | [`web/`](web) | The interface, with a browser-only demo |
 | [`eval/`](eval) | Measurements behind the charts |
@@ -169,8 +184,9 @@ npm run figures                          # redraw the charts from eval/*.json
 - **The 81 questions are private and the sample is small.** Models marked the answers: Gemini for the comparison and Codex for the released system. Repeated runs differed by about two questions.
 - **Files with the right answer still get missed.** On 215 file-finding questions, the right file came first 130 times and in the top twenty 204 times.
 - **Voice timing was measured with recordings.** I have not measured people speaking in a noisy room.
-- **Answers use cloud models.** The question, the chosen passages and wiki pages are sent to them. New message notifications also go to a model without tools, which picks out tasks. The archive, vectors, speech and old chat history stay on the Mac.
-- **Not included:** message and mail connectors, the gateway, the Mac app and speech model code.
+- **My full installation uses cloud models.** The question, the chosen passages and wiki pages are sent to them. New message notifications also go to a model without tools, which picks out tasks. The archive, vectors, speech and old chat history stay on the Mac.
+- **Public scope.** The demo has no live microphone, account access or model service. Private connectors, the running gateway, the Mac app, trained coefficients, model weights and signed binaries stay outside the repository. [Receipts](voice/notice-receipt.mjs) can confirm a visible client update, never whether someone read it.
+- **What the tests measure.** The [player checks](web/test-player.mjs) simulate pause, resume and flush at 24, 44.1 and 48 kHz. They do not measure real microphone accuracy, Bluetooth timing or end-to-end latency. [Optional source builds and test notes](docs/public-core.md) cover the local adapters.
 
 ## Credits
 

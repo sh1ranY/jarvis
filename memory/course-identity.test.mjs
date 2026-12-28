@@ -1,0 +1,56 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {courseGuard,courseConflict,declaredCourse} from './course-identity.mjs';
+import {courseCoverage} from './course-coverage.mjs';
+import {openDocument} from './passages.mjs';
+import {findUnitDocs} from './units.mjs';
+import {prepareIndex,syncCourseIndex} from './course-index.mjs';
+const file='/private/fixture/ENGR203/Week 01/Lecture 1.md';
+const row={path:file,type:'course_doc'};
+test('课程声明优先核对。先修课、正文举例与多课资料不算错放',()=>{
+ assert.deepEqual(courseConflict(row,'ENGR211｜2026–27 Official Module Details',''),{folder:'ENGR203',declared:'ENGR211'});
+ assert.equal(declaredCourse('', 'Module Details\n\n2. Module Code \n ENGR211\n'), 'ENGR211');
+ assert.equal(declaredCourse('', '课程代码：CSCI 331\n本课使用 ENGR 211 的练习'), 'CSCI331');
+ assert.equal(courseConflict(row,'第一章 > 第 2 页','例子可以参考 ENGR211 中的图示。'),undefined);
+ assert.equal(courseConflict(row,'ENGR211 | ENGR203 联合讲座',''),undefined);
+ assert.equal(courseConflict(row,'ENGR211 先修材料',''),undefined);
+ assert.deepEqual(courseConflict(row,'Module Code: ENGR211 > Lecture 1','开篇段落'),{folder:'ENGR203',declared:'ENGR211'});
+ assert.equal(declaredCourse('课程代码：CSCI 331 > 课件','课程代码：CSCI 332'),undefined);
+ assert.equal(declaredCourse('Course Code: ENGR211 and ENGR212 > Notes','Intro'),undefined);
+ assert.equal(declaredCourse('Introduction > Prerequisite module code: ENGR211','例子'),undefined);
+ assert.equal(courseConflict({path:file,type:'mail'},'ENGR211｜Lecture 1',''),undefined);
+});
+test('同一课号的不同讲次，跨课文件连后续段落也不作为来源',async t=>{
+ const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+ db.exec('CREATE TABLE library_files(path,source_type,status,chunks); CREATE TABLE chunks(id,source_path,source_type,title,project,chunk_index,heading_path,text,meta_json,speaker_label,timestamp,corpus_file);');
+ db.prepare("INSERT INTO library_files VALUES(?,'course_doc','ok',2)").run(file);
+ const put=db.prepare("INSERT INTO chunks VALUES(?,?,'course_doc','Lecture 1','ENGR203',?,?,?,'{}','unknown',0,'dummy')");
+ put.run('x',file,0,'ENGR211 — Lecture 1','A different course entirely.');
+ put.run('y',file,1,'Page 2','Unrelated hypothesis in the second passage.');
+ const doc=db.prepare("SELECT * FROM chunks WHERE id='y'").get();
+ assert.equal(courseGuard(db)(doc).declared,'ENGR211');
+ assert.match(openDocument(db,'y',''),/不一致/);
+ assert.deepEqual(findUnitDocs(db,{project:'ENGR203',unit:{kind:'lecture',n:1}}),[]);
+ prepareIndex(db);const embed=async inputs=>inputs.map(()=>({embedding:[0.2,0.5,0.1]}));
+ assert.equal((await syncCourseIndex(db,embed,{all:true})).ready,0);
+ db.exec("UPDATE chunks SET heading_path='ENGR203 — Lecture 1' WHERE id='x'");
+ assert.equal(courseGuard(db)(doc),undefined);
+ assert.equal(findUnitDocs(db,{project:'ENGR203',unit:{kind:'lecture',n:1}}).length,1);
+ assert.equal((await syncCourseIndex(db,embed,{all:true})).ready,2);
+});
+test('按现有目录自动发现下一门新课，说明原件、待更新和重复文件的边界',()=>{
+ const root='/private/NewTerm/CSCI341/';
+ const records=new Map();
+ const entries=['Week 2/Lecture 5.md','Week 03/Lecture 6.pdf','copy.md','missing.md','change.md','new.md'];
+ const files=new Map(entries.map((k,i)=>{
+  const path=root+k;
+  if(i<5)records.set(path,{path,source_type:'course_doc',chunks:i<2?2:0,content_sha:'a',status:['ok','ok','dup','empty','ok'][i],size:96,mtime_ms:73,detail:root+entries[0]});
+  return [path,{type:'course_doc',path,mtimeMs:i===4?74:73,size:96}];
+ }));
+ const missing=[{path:root+'Week 2/notes.mp4',reason:'格式不支持',type:'course_doc'}];
+ const result=courseCoverage(files,missing,records).courses.find(r=>r.code==='CSCI341');
+ assert.deepEqual([result.reference,result.paths,result.unseen,result.modified,result.duplicate,result.empty,result.videos,result.textChunks],[2,6,1,1,1,1,1,4]);
+ assert.deepEqual(result.lecture,[5,6]);assert.deepEqual(result.week,[2,3]);
+ assert.ok(!JSON.stringify(result).includes(root));
+});

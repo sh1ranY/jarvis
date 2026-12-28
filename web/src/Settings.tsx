@@ -102,6 +102,19 @@ export function Settings({
     await post('/api/voices/select', { id }).catch(() => {});
   };
 
+  const [addressStatus,setAddressStatus] = useState('');
+  const [savingAddress,setSavingAddress] = useState(false);
+  const selectAddress = async (addressMode:'auto'|'called') => {
+    if(savingAddress || addressMode===(settings.addressMode??'auto')) return;
+    setSavingAddress(true);setAddressStatus('正在切换…');
+    const data=await post('/api/rt/settings',{addressMode}).catch(()=>null);
+    setSavingAddress(false);
+    if(data?.ok&&data.settings?.addressMode===addressMode){
+      onSettings(data.settings);
+      setAddressStatus(window.jarvisSample ? '演示模式已切换，不采集声音。' : '已切换。再叫一声贾维斯开始对话。');
+    }else setAddressStatus('没有切换成功。请在运行贾维斯的 Mac 上重试。');
+  };
+
   const update = async (patch: Partial<RtSettings>) => {
     const next = { ...settings, ...patch };
     onSettings(next);
@@ -160,13 +173,22 @@ export function Settings({
         </section>
 
         <section>
+          <h4>本机什么时候接话</h4>
+          <Seg value={settings.addressMode ?? 'auto'} options={[['auto','自然对话'],['called','每句先点名']]} onChange={selectAddress} />
+          <p className="hint">{settings.addressMode==='called'
+            ? '身边有人时，把称呼和要求放在同一句，例如“贾维斯，明天几点上课”。没点名的追问也会放过。主动消息不朗读。麦克风仍会听，不能识别说话人身份。'
+            : '独处时可以自然追问。听出你转向旁人后会停止播报，等你叫回。切换模式会暂停本机语音。'}</p>
+          {addressStatus && <p className="hint" role="status">{addressStatus}</p>}
+        </section>
+
+        <section>
           <h4>我说话时打断你</h4>
           <Seg value={settings.bargeIn} options={[['auto', '自动'], ['on', '总是可以'], ['off', '关闭']]} onChange={(v) => update({ bargeIn: v })} />
           <p className="hint">
             {settings.bargeIn === 'auto'
               ? micOn
                 ? aec
-                  ? '已开启回声消除：贾维斯说话时你跟它说话，它就停下来听；你跟别人聊天，它小声接着说。'
+                  ? '已开启回声消除。说“停一下”可打断。听出你在和别人说话时，贾维斯会安静待机。再叫它或点光球就能继续。'
                   : '这个环境没有回声消除，外放时它分不清是你还是它自己的声音，所以要点光球或按 Esc 打断；戴耳机可以选“总是可以”。'
                 : '开了麦克风后按环境自动决定。'
               : settings.bargeIn === 'on'

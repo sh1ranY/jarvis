@@ -581,6 +581,28 @@ b {
 .countdown-item[data-near] .num {
   color: var(--jarvis);
 }
+@media (width < 390px) {
+  .countdown {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--s8);
+  }
+  .countdown-item {
+    display: grid;
+    grid-template-columns: 4.5rem minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: var(--s8);
+    padding: var(--s8) 0 0;
+    border-left: 0;
+  }
+  .countdown-item .num {
+    font-size: var(--f22);
+    white-space: nowrap;
+  }
+  .countdown-item .course {
+    margin: 0;
+    white-space: normal;
+  }
+}
 .notice {
   margin: var(--s16) 0 0;
   padding: var(--s12) var(--s12);
@@ -2797,3 +2819,51 @@ dialog h2:focus {
   .wiki-back.glass { left: var(--gutter); }
   .wiki-body article { max-width: 640px; }
 }
+
+/* 本机听写。保持输入框与发送键的位置，草稿在独立面板中编辑。 */
+.ask button.note-open {
+  background: transparent;
+  color: var(--you);
+  width: auto;
+  min-width: var(--control);
+  padding: 0 var(--s8);
+  margin-right: var(--s4);
+  font-size: var(--f13);
+  font-weight: var(--w500);
+  border-radius: var(--r999);
+}
+.note-sheet { font-size: var(--f15); line-height: var(--lh-body); }
+.note-sheet .note-status { font-size: var(--f22); font-family: var(--serif); margin: 0 0 var(--s8); }
+.note-sheet .note-clock { font-size: var(--f17); color: var(--you); font-variant-numeric: tabular-nums; }
+.note-sheet .note-warning { color: var(--warn); }
+.note-sheet .note-back, .note-sheet .note-main {
+  min-height: var(--control);
+  padding: var(--s4) var(--s12);
+  font-weight: var(--w500);
+  border-radius: var(--r999);
+  color: var(--you);
+}
+.note-sheet .note-main {
+  margin-top: var(--s12);
+  padding: var(--s8) var(--s16);
+  background: var(--text);
+  color: var(--bg);
+}
+.note-sheet .note-main:disabled { opacity: .4; }
+.note-sheet textarea {
+  display: block;
+  width: 100%;
+  height: clamp(120px, 30dvh, 360px);
+  margin: var(--s8) 0;
+  padding: var(--s12);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r12);
+  background: var(--card);
+  color: var(--text);
+  resize: vertical;
+  font: inherit;
+  font-size: var(--f17);
+  line-height: var(--lh-body);
+}
+.note-sheet details { font-size: var(--f13); color: var(--text-2); }
+.note-sheet summary { line-height: var(--control); cursor: pointer; }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { rt } from './rt';
+import { Dictation } from './Dictation';
 import { Orb } from './Orb';
 import { Board } from './Board';
 import { CardView } from './cards';
@@ -39,6 +40,7 @@ function toTurns(messages: { id: string; role: string; text: string }[]): Turn[]
 export function App() {
   const [state, setState] = useState<OrbState>('offline');
   const [turns, setTurns] = useState<Turn[]>([]);
+  const receipts = useRef(new Map<string, { token: string; sent: boolean }>());
   const [earlier, setEarlier] = useState<Turn[]>([]);
   const [showEarlier, setShowEarlier] = useState(false);
   const [ignored, setIgnored] = useState<{ text: string } | null>(null);
@@ -60,6 +62,8 @@ export function App() {
   const [toast, setToast] = useState('');
   const [openSettings, setOpenSettings] = useState(false);
   const [ambient, setAmbient] = useState<TodayCard | null>(null);
+  const [dictating, setDictating] = useState(false);
+  const closeNote = useCallback(() => setDictating(false), []);
   const [draft, setDraft] = useState('');
   const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('jarvis.theme') as Theme) || 'auto');
 
@@ -117,11 +121,21 @@ export function App() {
     const off = rt.on((m) => {
       if (['speech_start', 'partial', 'final', 'user', 'wake'].includes(m.t)) setIgnored(null);
       switch (m.t) {
+        case 'asr_error':
+          setPartial('');
+          setIgnored(null);
+          say(m.paused ? '这句没听清，已停止播报。叫我的名字再继续。' : '这句没听清，请再说一次。');
+          break;
         case 'ignored':
           setPartial('');
           setIgnored(m.text ? { text: m.text } : null);
           break;
         case '_conn':
+          if (receipts.current.size) {
+            const pending = new Set(receipts.current.keys());
+            setTurns(list => list.filter(t => !pending.has(t.id)));
+            receipts.current.clear();
+          }
           if (!m.connected) setState('offline');
           break;
         case '_mic':
@@ -157,7 +171,16 @@ export function App() {
         case 'reply_delta':
           patch(m.turn, (t) => ({ ...t, reply: t.reply + m.text }));
           break;
+        case 'notice_state':
+          if (receipts.current.get(m.turn)?.token !== m.ticket) break;
+          receipts.current.delete(m.turn);
+          if (!m.keep) setTurns(list => list.filter(t => t.id !== m.turn));
+          break;
         case 'reply_done':
+          if (m.proactive && m.receipt) {
+            if (!rt.surfaceActive || document.visibilityState !== 'visible') break;
+            receipts.current.set(m.turn, { token: m.receipt, sent: false });
+          }
           // 刚开口就被你接着说的话打断：这一轮作废，随后会收到合并后的一句
           if (m.interrupted && !m.text) setTurns((list) => list.filter((t) => t.id !== m.turn));
           else patch(m.turn, (t) => ({ ...t, reply: m.text || t.reply, done: true, cut: !!m.interrupted }));
@@ -206,6 +229,8 @@ export function App() {
           break;
       }
     });
+    const visibility = () => rt.sendSurface();
+    document.addEventListener('visibilitychange', visibility);
     rt.connect();
 
     // 打开就开始收音，待机里听“贾维斯”三个字。没授权过时系统会问一次；
@@ -226,10 +251,22 @@ export function App() {
 
     return () => {
       off();
+      document.removeEventListener('visibilitychange', visibility);
       window.removeEventListener('pointerdown', unlockOnce);
       window.removeEventListener('keydown', unlockOnce);
     };
   }, [say, maxCards, closeBoard]);
+
+  // 只有消息已提交到当前可用窗口的对话列表，才发单次回执。回执不代表人看过。
+  useEffect(() => {
+    for (const [turn, pending] of receipts.current) {
+      if (pending.sent || !turns.some(t => t.id === turn && t.done && t.reply)) continue;
+      if (rt.surfaceActive && document.visibilityState === 'visible') {
+        pending.sent = true;
+        rt.send({ t: 'notice_ack', turn, receipt: pending.token });
+      }
+    }
+  }, [turns]);
 
   // ── Mac 外壳的接口（悬浮窗、快捷键唤起）───────────────────────────────────
   useEffect(() => {
@@ -301,6 +338,7 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (dictating) return;
       const typing = document.activeElement instanceof HTMLInputElement;
       if (e.key === 'Escape') {
         if (openSettings) return;
@@ -320,7 +358,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [openSettings, toggleCard, toggleBoard, toggleQuiet, closeBoard]);
+  }, [dictating, openSettings, toggleCard, toggleBoard, toggleQuiet, closeBoard]);
 
   // ── 字幕滚动：你没往上翻，就一直跟着最新的一句 ──────────────────────────────
   useEffect(() => {
@@ -481,6 +519,9 @@ export function App() {
         </nav>
         <form className="ask glass" onClick={(e) => { if (e.target === e.currentTarget) input.current?.focus(); }} onSubmit={submit}>
           <input ref={input} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="不方便说话时，在这里打字" aria-label="打字提问" enterKeyHint="send" />
+          {!rt.hud && (window.jarvisSample || ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)) &&
+            <button type="button" className="note-open" aria-haspopup="dialog" title={window.jarvisSample ? '用虚构转写体验编辑，不录音' : '长段听写，转写后再编辑'}
+              onClick={e => { e.currentTarget.focus(); setDictating(true); }}>听写</button>}
           <button type="submit" disabled={!draft.trim()} aria-label="发送">
             <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden>
               <path d="M10 15.5v-11m0 0L5.5 9M10 4.5L14.5 9" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
@@ -490,6 +531,11 @@ export function App() {
       </footer>
 
       {!board && !openSettings && notice}
+      {dictating && <Dictation onClose={closeNote} onKeep={note => {
+        setDraft(old => (old.trim() ? old.trim() + ' ' : '') + note.trim().replace(/[\r\n]+/g, ' '));
+        closeNote();
+        requestAnimationFrame(() => input.current?.focus());
+      }} />}
       {openSettings && (
         <Settings
           notice={notice}

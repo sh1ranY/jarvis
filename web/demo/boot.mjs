@@ -62,10 +62,20 @@ export const scenes={
 const api={'/api/conversations':{messages:[]},'/api/cards/today':{card:today},'/api/rt/status':{ok:true},'/api/devices':{devices:[],waiting:false,locked:false},
   '/api/voices':{current:'b1',voices:[['b1','管家 1','管家'],['s1','学长 1','学长'],['f1','女声 1','女声']].map(([id,label,group])=>({id,label,group}))},
   '/api/rt/metrics':{medianSpeechEndToFirstAudioMs:1600,recent:[]}}
+// The public demo exercises the review step only. No audio or input leaves this tab.
+window.jarvisSample = {
+  text: 'The buoy now samples every ten minutes. Keep this as a draft.',
+  hints: [{ at: 1200, notes: ['Check the interval against the log.'] }],
+}
+const settings = { idleSec: 180, bargeIn: 'auto', addressMode: 'auto' }
 const real=window.fetch.bind(window)
 window.fetch=async(input,init)=>{
   const u=new URL(typeof input==='string'?input:input.url,location.href)
   if (!u.pathname.startsWith('/api/')) return real(input,init)
+  if (u.pathname === '/api/rt/settings') {
+    if (init?.body) Object.assign(settings, JSON.parse(init.body))
+    return Response.json({ok:true, settings})
+  }
   const json=u.pathname==='/api/analytics'?atlasMock(u.searchParams):wikiMock(u.pathname)??api[u.pathname]??{}
   return new Response(JSON.stringify(json),{headers:{'content-type':'application/json'}})
 }
@@ -84,7 +94,8 @@ window.WebSocket=class {
       emit({t:'user',turn:id,text:m.text}); setTimeout(()=>{emit({t:'reply_delta',turn:id,text:reply});emit({t:'reply_done',turn:id,text:reply})},500) }
   }
 }
-Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:()=>new Promise(()=>{})}})
+// A second guard against new capture paths in the public sample.
+Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>{throw Error('Sample only')}}})
 const query=new URLSearchParams(location.search)
 if (query.has('theme')) localStorage.setItem('jarvis.theme',query.get('theme'))
 const wait=setInterval(()=>{
