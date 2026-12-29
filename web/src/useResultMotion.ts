@@ -22,6 +22,7 @@ export function playResult(el:HTMLElement,cue:Cue) {
   const compact=matchMedia('(width < 600px)').matches;
   const anims:Animation[]=[];
   function play(node:Element,frames:Keyframe[],duration:number,delay:number) {
+    if (frames===mark) (node as SVGElement).style.strokeDasharray='1';
     const a=node.animate(frames,{duration,delay,fill:'backwards',easing:frames===pop?'linear':ease});
     a.id='jarvis-'+cue.type;
     anims.push(a);
@@ -30,6 +31,19 @@ export function playResult(el:HTMLElement,cue:Cue) {
     Array.from(el.querySelectorAll(selector)).slice(0,limit)
       .forEach((node,i)=>play(node,frames,ms,start+i*step));
   }
+  // First the surface settles, then the hard numbers, then the selectable detail.
+  // The shared mark carries through from the listening state. Repeated results
+  // and one-value changes keep the user's focus and do not replay this sequence.
+  if(!cue.changed && cue.type!=='board') {
+    play(el,[{opacity:.25,transform:'translateY(10px) scale(.985)'},{opacity:1,transform:'none'}],285,0);
+    group('header .intent-mark path',mark,320,0,28);
+  }
+  const plot=()=>{
+    const items=Array.from(el.querySelectorAll('.trace-item')).slice(0,50);
+    items.forEach((node,i)=>play(node,
+      [{opacity:0,transform:'scaleY(.22)'},{opacity:1,transform:'scaleY(1)'}],
+      290,160+Math.round(i*155/Math.max(1,items.length-1))));
+  };
   switch(cue.type) {
     case 'messages':
       el.querySelectorAll('.tally').forEach((node,i)=>{
@@ -39,6 +53,7 @@ export function playResult(el:HTMLElement,cue:Cue) {
         } else if (!node.hasAttribute('data-empty')) play(node,pop,280,(compact ? 64 : 90)*i);
       });
       if(!cue.changed) {
+        plot();
         group('.direction-rail',draw,265,0,165);
         group('.message-detail',appear,190,0,compact?180:240);
       }
@@ -48,7 +63,8 @@ export function playResult(el:HTMLElement,cue:Cue) {
       group('.source-row:first-child .source-fold',mark,300,0,50);
       break;
     case 'today':
-      group('.countdown-item .num',pop,280,65);
+      group('.focus-title',enter,280);
+      group('.countdown-item .num',pop,295,65,48);
       break;
     case 'deadlines':
       group('.timeline-row .track-fill',draw,275,48);
@@ -61,10 +77,12 @@ export function playResult(el:HTMLElement,cue:Cue) {
       break;
     case 'attention':
       group('.bar-fill',draw,290,25,0,8);
-      group('.days',appear,230,0,180);
+      plot();
       break;
     case 'task':
-      group('.job-head',enter,200,45);
+      group('.job-head',enter,255,62);
+      group('.job-title',enter,260,62,60);
+      group('.job-check',mark,295,62,120);
       break;
     case 'board':
       group('.sky-stats strong',pop,280,90);

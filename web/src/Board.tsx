@@ -11,12 +11,13 @@ import type { BoardCard, OrbState } from './types';
  * 完整数据板：平时不出现，说“把数据板调出来”或按 0 才打开。
  * 开着的时候，来了消息、记了事、做了题，网关会把新数据推过来，不用刷新。
  */
-export function Board({ receipt, card, onClose, caption, live, label, state, hush, notice }: { receipt?: 'verified'|'unverified'; card: BoardCard; onClose: () => void; caption: string; live: boolean; label: string; state: OrbState; hush: ReactNode; notice: ReactNode }) {
+export function Board({ inset, receipt, card, onClose, caption, live, label, hint, onVoice, state, hush, notice }: { inset?: ReactNode; receipt?: 'verified'|'unverified'; card: BoardCard; onClose: () => void; caption: string; live: boolean; label: string; hint?: string; onVoice?: () => void; state: OrbState; hush: ReactNode; notice: ReactNode }) {
   const root = useModal(onClose);
   const { library, sources } = card;
   const focus=card.analyticsFocus;
   const target=focus?.view==='wiki'?'Wiki':'数据分析';
-  const [tab,setTab]=useState(focus?target:library?.generatedAt || library?.error?'数据分析':'日常');
+  const defaultTab = card.initialTab==='daily' || !(library?.generatedAt || library?.error) ? '日常' : '数据分析';
+  const [tab,setTab]=useState(focus ? target : defaultTab);
   useEffect(()=>{ if (focus) setTab(target); },[focus]);
   const wechat = sources?.sources.notifications;
   const mail = sources?.sources.mail;
@@ -62,9 +63,10 @@ export function Board({ receipt, card, onClose, caption, live, label, state, hus
           <span className="dim">
             {date}<span> {weekday} · {when(card.now)} 更新</span>
           </span>
-          <span className="board-state" data-state={state}>
+          <button type="button" className="board-state" data-state={state} disabled={!onVoice} onClick={onVoice}
+            title={state==='listening' ? '点一下回到待机' : state==='standby' ? hint : label}>
             {label}
-          </span>
+          </button>
           {hush}
           <button className="icon-btn" onClick={onClose} title="收起（Esc）" aria-label="收起数据板">
             <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden>
@@ -137,6 +139,7 @@ export function Board({ receipt, card, onClose, caption, live, label, state, hus
         </div>
       </div>}
 
+      {inset && <aside className="board-inset" aria-label="刚调出的面板" aria-live="polite">{inset}</aside>}
       {caption && (
         <footer className="caption-wrap glass" data-thick>
           <p className="board-caption" data-live={live ? '1' : undefined} aria-live="polite">

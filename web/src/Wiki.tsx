@@ -67,7 +67,7 @@ export function Wiki({command,close}:{command?:{page?:string};close:()=>void}) {
   },[id,pages,narrow]);
   useEffect(()=>{
     const key=(e:KeyboardEvent)=>{
-      if (e.isComposing) return;
+      if (e.isComposing || document.querySelector('.board-inset')) return;
       if (e.key==='Escape') {
         e.preventDefault();e.stopPropagation();
         if (id) go(undefined); else close();

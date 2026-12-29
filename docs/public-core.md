@@ -10,6 +10,14 @@ Start with [the browser demo](https://sh1rany.github.io/jarvis/demo/) or run the
 4. [The sentence streamer](../voice/sentence-streamer.mjs) filters markup before narration. [Sentence buffering](../voice/sentence_audio.py) and [playout](../voice/realtime.py) separate synthesis from the browser's [audio worklet](../web/public/rt-worklet.js). A host supplies the recognizer, transport and synthesizer. No voice models are bundled.
 5. [Notification rules](../inbox/notify-policy.mjs) filter supplied events. [Receipt checks](../voice/notice-receipt.mjs) tie each acknowledgment to its turn and visible client. A hidden or replaced client cannot confirm an outstanding message. Receipt support is negotiated by the host.
 
+## Preview and playback
+
+The browser [sample](demo/?scene=preview) uses a local sequence of display events. Try typing a different request or pressing Escape before the card arrives. The sample drops the pending result. Reduced motion skips the transition. The chart plots counts for the listed conversations. Arrow keys move between values. Reply links appear only if the unit and count match the current card.
+
+In the voice source, [focus.py](../voice/focus.py) produces short-lived topic hints. A hint contains no action. Full recognition and the [turn policy](../voice/turn-policy.mjs) decide whether to continue. Tests cover reported speech, cancellation, a change of active window and a second recording app. These rules do not identify the speaker.
+
+A host can select adaptive buffering, full sentences or its system voice. For the optional local phrase bank, inject a [VoiceLines](../voice/quick_voice.py) instance into RealtimeHub with explicit voice and asset directories. It checks the profile, sample rate, phrase and audio digest before accepting a clip. Missing or mismatched clips fall back to the supplied synthesizer. The repository supplies no recordings, profiles or generated voice assets.
+
 ## Following a source
 
 Run `npm run demo:library` to index two fictional documents, repeat the scan without changes, and search by project and year. The example erases its own temporary folder on exit.
@@ -26,9 +34,12 @@ The default tests do not require these executables. With the macOS SDK and Swift
 ```sh
 mkdir -p voice/bin
 xcrun swiftc -O -parse-as-library voice/src/apple_listen.swift -o voice/bin/apple_listen
+xcrun swiftc -O voice/src/system_speech.swift -o voice/bin/system_speech
 xcrun swiftc -O voice/src/sentence_vector.swift -o voice/bin/sentence_vector
 xcrun swiftc -O memory/tools/ocr.swift -o memory/tools/ocr
 ```
+
+The optional system speech helper renders a local Mandarin voice to a pipe. A host can call it through [ResidentSpeech](../voice/quick_voice.py) on macOS with the Tingting voice installed. For sample rates other than 24 kHz, install SciPy in the host environment with `python3 -m pip install scipy`. The helper does not play sound or start a server.
 
 Recognition and sentence vectors depend on installed language resources. The document reader can use PyMuPDF, python-docx and python-pptx for their respective formats. Tests here use synthetic inputs. Compiling the helpers alone does not verify recognition quality or live device behavior.
 

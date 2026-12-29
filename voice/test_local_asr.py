@@ -6,6 +6,67 @@ from types import SimpleNamespace
 from local_asr import InstalledSpeech, select_result, action_key, safe_repair, course_codes, signature, need_whisper
 
 class Choices(unittest.TestCase):
+    def test_only_a_spelling_dispute_can_resolve_an_exact_task_command(self):
+        from focus import corroborated, terms
+        for fmt in ['你可以把{}面板给我打开吗', '请你帮我打开一下{}面板', '帮我把{}面板调出来']:
+            base,alt,other = [fmt.format(label) for label in ['待办', '代办', '带办']]
+            good = select_result(alt,base,other)
+            self.assertFalse(good.uncertain)
+            self.assertIn(good.text,[alt,base,other])
+            self.assertTrue(corroborated(good.text,[alt,base,other]))
+            self.assertEqual(terms(good.text),base)
+            for wrong in ('别'+base, '老师说'+base, base+'并发出去', fmt.format('学习'), base.replace('打开','关闭').replace('调出来','收起')):
+                self.assertTrue(select_result(alt,base,wrong).uncertain,wrong)
+            self.assertTrue(select_result('',base,'').uncertain)
+
+
+    def test_study_homophones_never_extend_instructions(self):
+        from words import Vocabulary
+        v = Vocabulary([], ['数据板'])
+        raw = '数据库事物的隔离级别'
+        self.assertEqual(safe_repair('可恢复，事物一，脏毒', v), '可恢复，事务一，脏读')
+        self.assertEqual(safe_repair('可恢复的事物', Vocabulary([], ['级联回滚'], ['事物'])), '可恢复的事物')
+        self.assertEqual(safe_repair(raw, v), '数据库事务的隔离级别')
+        self.assertEqual(safe_repair('两阶段锁，脏毒', v), '两阶段锁，脏读')
+        for line in ('这是一件事物', '数据库里所有事物', '可以恢复的事物', '数据库里有十五条', '这是冲击响应',
+                     '给你发个消息说'+raw, '打开'+raw, raw+'.pdf', '《'+raw+'》',
+                     '另存为文件'+raw, '把'+raw+'发给小明'):
+            self.assertEqual(safe_repair(line, v), line)
+        for limited in (Vocabulary(), Vocabulary([], ['数据板'], ['事物'])):
+            self.assertEqual(safe_repair(raw, limited), raw)
+        self.assertEqual(safe_repair('这是一件事物', Vocabulary([], ['事务'])), '这是一件事物')
+
+    def test_disputed_question_does_not_authorize_commands(self):
+        from local_asr import disputed_question
+        a = '你知道是谁跟你做对象热爱结婚吗'
+        b = '你知道是谁给你做相要结婚吗'
+        self.assertTrue(disputed_question(a, b))
+        self.assertTrue(disputed_question(a, b, '你知道是谁给你做的向量切分吗'))
+        self.assertFalse(disputed_question(a, a))
+        self.assertFalse(disputed_question(a, b.replace('谁', '什么')))
+        for text in ('贾维斯', '帮我打开', '别', '下载', '发送', '关闭', '播放', '暂缓',
+                     '删除', '给你发', '原话', '12', '三百', '二', 'ELEC', '复制', '部署'):
+            with self.subTest(text=text):
+                self.assertFalse(disputed_question(a, b, '你知道是谁'+text+'向量切分吗'))
+                self.assertFalse(disputed_question(a, b+text))
+        self.assertFalse(disputed_question(a,'他说你知道是谁给你做向量吗'))
+
+    def test_confirm_whole_technical_question(self):
+        from local_asr import confirm_terms, Decision
+        fast = '你知道是谁跟你做嘴像恋结婚吗'
+        apple = '你知道是谁给你做的像亮切分吗'
+        other = '你知不知道是谁跟你坐在向量切分吗'
+        actual = Decision(fast, 'sensevoice')
+        vocab = SimpleNamespace(glossary=['向量切分'], repair=lambda s:s.replace('像亮切分','向量切分'))
+        apply = lambda m,words:confirm_terms(actual, fast, apple, m, words)
+        self.assertEqual(apply(other,vocab), Decision(apple,'apple'))
+        for x in ('',other.replace('向量切分','其他术语'),other+'发给他',other+'12元',other+'不要',other+'打开'):
+            self.assertEqual(apply(x,vocab),actual)
+        for words in (None, SimpleNamespace(), SimpleNamespace(glossary=[],repair=vocab.repair)):
+            self.assertEqual(apply(other,words),actual)
+        uncertain = Decision(fast,'sensevoice',True)
+        self.assertEqual(confirm_terms(uncertain,fast,apple,other,vocab),uncertain)
+
     def test_equivalent(self):
         pairs=[('明早八点提醒我','明早 08:00 提醒我。'),
                ('明早八点半提醒我','明早 8:30 提醒我'),

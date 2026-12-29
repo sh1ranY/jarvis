@@ -1,4 +1,7 @@
-import { ActionReceipt } from './ResultFigures';
+import { useNumberLink } from './numberLink';
+import {useHandoff} from './handoff';
+import { PromptMark, usePrompt } from './Response';
+import { ActionReceipt, linkedText } from './ResultFigures';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { rt } from './rt';
 import { Dictation } from './Dictation';
@@ -9,7 +12,7 @@ import { ResultFlow, type Cue } from './resultMotion';
 import { MotionContext } from './useResultMotion';
 import { Hush } from './Hush';
 import { Settings } from './Settings';
-import type { BoardCard, BrainStatus, Card, DataCardType, OrbState, RtSettings, TodayCard, Turn } from './types';
+import type { BoardCard, BrainStatus, Card, MessagesCard, DataCardType, OrbState, RtSettings, TodayCard, Turn } from './types';
 
 type Theme = 'auto' | 'light' | 'dark';
 
@@ -54,11 +57,26 @@ export function App() {
   }, [ignored]);
   const [partial, setPartial] = useState('');
   const [cards, setCards] = useState<Card[]>([]);
+  const [inset, setInset] = useState<string>();
+  const previousCards=useRef(cards);
+  previousCards.current=cards;
+  const opened=useRef<{turn:string;type:string;before:Card[]}|undefined>(undefined);
+  useEffect(()=>{
+    const forget=()=>{opened.current=undefined};
+    const keys=['pointerdown','wheel','keydown'];
+    keys.forEach(key=>window.addEventListener(key,forget,true));
+    return ()=>keys.forEach(key=>window.removeEventListener(key,forget,true));
+  },[]);
+  const prompt=usePrompt();
   const [flow] = useState(()=>new ResultFlow());
+  const linkedCard=useRef<MessagesCard|undefined>(undefined);
+  const linked=useRef<string|undefined>(undefined);
   const [cue, setCue] = useState<Cue>();
+  const handoff=useHandoff(prompt,cue);
   const dismiss = useCallback((type:string) => {
     flow.close(type);
     setCue(c=>c?.type===type ? undefined : c);
+    setInset(current=>current===type ? undefined : current);
     setCards(list=>list.filter(c=>c.type!==type));
   }, [flow]);
   const [board, setBoard] = useState<BoardCard | null>(null);
@@ -67,6 +85,7 @@ export function App() {
   const [settings, setSettings] = useState<RtSettings>({ idleSec: 180, bargeIn: 'auto' });
   const [latency, setLatency] = useState<{ ms: number; held: boolean } | null>(null);
   const [micOn, setMicOn] = useState(false);
+  const [address, setAddress] = useState<'name'|'direct'|'tap'|'paused'>('name');
   const [aec, setAec] = useState(false);
   const [needsGesture, setNeedsGesture] = useState(false);
   const [toast, setToast] = useState('');
@@ -91,6 +110,7 @@ export function App() {
     flow.close('board');
     setCue(c=>c?.type==='board' ? undefined : c);
     rt.setBoardOpen(false);
+    setInset(undefined);
     setBoard(null);
   }, [flow]);
   const wikiRequest = useRef<string | undefined>(undefined);
@@ -155,13 +175,21 @@ export function App() {
             flow.cancel();
             setCue(undefined);
             setState('offline');
+            setAddress('name');
           }
           break;
         case '_surface':
           if (!m.active) setCue(undefined);
           break;
         case 'flush':
+          // A typed question cancels the previous sound asynchronously. The
+          // new answer may already be on screen when that receipt comes back.
+          if (m.reason==='typed' && (!m.turn || m.turn!==linked.current)) break;
+          if (m.turn && linked.current && m.turn!==linked.current) break;
           setCue(undefined);
+          break;
+        case 'address_hint':
+          setAddress(m.mode);
           break;
         case '_mic':
           setMicOn(!!m.on);
@@ -221,10 +249,26 @@ export function App() {
           break;
         case 'card': {
           if (!m.card || SILENT_CARDS.has(m.card.type)) break;
-          const visible = rt.surfaceActive && !document.hidden && (!boardRef.current || m.card.type==='board');
+          // Only an explicit panel request may cover the graph. Passive updates
+          // and answers that happen to include a card must not move the view.
+          const deliberate = m.openedBy || (!m.turn && flow.requested(m.card.type));
+          const requested = !!(deliberate && boardRef.current && !m.refresh && CHIPS.some(([kind])=>kind===m.card.type));
+          const visible = rt.surfaceActive && !document.hidden && (!boardRef.current || m.card.type==='board' || requested);
           const result = flow.accept({card:m.card, turn:m.turn, refresh:m.refresh}, visible, performance.now());
           if (result.skip) break;
-          if (result.cue) setCue(result.cue);
+          if(!m.refresh){
+            const wasOpen=m.card.type==='board'?!!boardRef.current:previousCards.current.some(x=>x.type===m.card.type);
+            if(requested)setInset(m.card.type);
+            else if(m.card.type==='board')setInset(undefined);
+            opened.current=m.openedBy && (!wasOpen || requested) ?
+              {turn:m.openedBy,type:m.card.type,before:previousCards.current} : undefined;
+          }
+          if (result.cue) {
+            handoff.current=m.originUtt;
+            linked.current=m.turn;
+            linkedCard.current=m.turn && m.card.type==='messages' ? m.card : undefined;
+            setCue(result.cue);
+          }
           if (m.card.type === 'board') {
             if (m.refresh && !boardRef.current) break; // 刚关掉，晚到的更新不要再弹出来
             if (!boardRef.current) rt.setBoardOpen(true);
@@ -241,6 +285,20 @@ export function App() {
           break;
         }
         case 'card_close':
+          if(m.ifOpenedBy){
+            const last=opened.current;
+            if(!last || last.turn!==m.ifOpenedBy || last.type!==m.type)break;
+            opened.current=undefined;
+            if(m.type==='board')closeBoard();
+            else {
+              flow.close(m.type);
+              setInset(current=>current===m.type ? undefined : current);
+              setCue(undefined);
+              setCards(current=>last.before.map(old=>current.find(x=>x.type===old.type)||old));
+            }
+            break;
+          }
+          opened.current=undefined;
           if (m.type === 'board' || m.type === 'all') closeBoard();
           if (m.type === 'all') { flow.cancel(); setCue(undefined); setCards([]); }
           else if (m.type !== 'board') dismiss(m.type);
@@ -249,10 +307,11 @@ export function App() {
           setSettings(m.settings);
           break;
         case 'metrics':
-          if (typeof m.speechEndToFirstAudioMs === 'number') setLatency((l) => ({ ms: m.speechEndToFirstAudioMs, held: l?.held ?? false }));
+          if (typeof m.speechEndToFirstAudioMs === 'number') setLatency({ms:m.speechEndToFirstAudioMs,held:!!m.firstAudioIsFiller});
           break;
         case 'turn_metrics':
-          if (typeof m.speechEndToFirstAudioMs === 'number') setLatency({ ms: m.speechEndToFirstAudioMs, held: !!m.heldPhrase });
+          if (typeof m.speechEndToContentPacketMs === 'number') setLatency({ms:m.speechEndToContentPacketMs,held:false});
+          else if(typeof m.speechEndToFirstAudioMs==='number')setLatency({ms:m.speechEndToFirstAudioMs,held:!!m.heldPhrase});
           break;
         case 'brain':
           setBrain(m as any);
@@ -337,21 +396,20 @@ export function App() {
 
   // ── 操作 ────────────────────────────────────────────────────────────────
   const onOrb = useCallback(async () => {
+    if (window.jarvisSample) return rt.send({t:'sample_preview'});
     await rt.unlock();
-    if (!rt.micOn) {
-      if (await rt.startMic()) rt.summon();
-      return;
-    }
     const st = stateRef.current;
-    if (st === 'standby') rt.summon();
-    else if (st === 'speaking' || st === 'thinking') rt.stopSpeaking();
+    if (st === 'speaking' || st === 'thinking') rt.stopSpeaking();
+    else if (!rt.micOn) {
+      if (await rt.startMic()) rt.summon();
+    } else if (st === 'standby') rt.summon();
     else rt.standby();
   }, []);
 
   const toggleCard = useCallback((type: DataCardType) => {
-    if (cards.some(c=>c.type===type)) dismiss(type);
+    if (boardRef.current ? inset===type : cards.some(c=>c.type===type)) dismiss(type);
     else { flow.request(type); rt.requestCard(type); }
-  }, [cards, dismiss, flow]);
+  }, [cards, inset, dismiss, flow]);
 
   const quiet = !!settings.quiet;
   const quietRef = useRef(quiet);
@@ -379,6 +437,7 @@ export function App() {
       if (e.key === 'Escape') {
         if (openSettings) return;
         if (stateRef.current === 'speaking' || stateRef.current === 'thinking') rt.stopSpeaking();
+        else if (boardRef.current && inset) { e.preventDefault(); dismiss(inset); }
         else if (typing) (document.activeElement as HTMLInputElement).blur();
         else if (boardRef.current) closeBoard();
         else { flow.cancel(); setCue(undefined); setCards([]); }
@@ -394,7 +453,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dictating, openSettings, toggleCard, toggleBoard, toggleQuiet, closeBoard]);
+  }, [dictating, openSettings, toggleCard, toggleBoard, toggleQuiet, closeBoard, inset, dismiss]);
 
   // ── 字幕滚动：你没往上翻，就一直跟着最新的一句 ──────────────────────────────
   useEffect(() => {
@@ -409,10 +468,17 @@ export function App() {
 
   const shown = showEarlier ? [...earlier.filter((e) => !turns.some((t) => t.id === e.id)), ...turns] : turns;
   const talking = shown.length > 0 || !!partial || !!ignored;
+  const insetCard = board && inset ? cards.find(c=>c.type===inset) : undefined;
+  const renderCard = (c:Card) => <CardView openWiki={page=>{wikiRequest.current=page;rt.requestCard('board');}} key={c.type} card={c} onClose={()=>dismiss(c.type)}/>;
   const hasCards = cards.length > 0;
+  const currentCounts=cue?.type==='messages' && linkedCard.current && cards.includes(linkedCard.current) ? linkedCard.current : undefined;
+  useNumberLink(cue,turns.at(-1),linked.current,!!(board||openSettings||partial||dictating||!currentCounts));
 
   const canBarge = micOn && settings.bargeIn !== 'off' && (aec || settings.bargeIn === 'on');
-  const label =
+  const direct = address==='direct' && native() && settings.addressMode!=='called';
+  const busy = state==='thinking' || state==='speaking';
+  const paused = state==='standby' && address==='paused';
+  const label = window.jarvisSample ? '演示模式 · 不使用麦克风' :
     state === 'offline'
       ? '正在连接'
       : state === 'thinking'
@@ -421,13 +487,16 @@ export function App() {
           ? canBarge
             ? '跟我说话我就停'
             : '点一下打断'
+          : paused ? '语音暂不可用'
           : !micOn
             ? '点一下，开始说话'
             : state === 'standby'
-              ? '叫一声“贾维斯”，或点一下'
+              ? direct ? '可以直接说“打开数据板”，或叫贾维斯' : address==='tap' ? '点一下，开始说话' : '叫一声“贾维斯”，或点一下'
               : quiet
                 ? '在听，只出字'
                 : '在听';
+  const boardLabel = window.jarvisSample ? '演示模式' : state==='offline' ? '正在连接' : paused ? '暂不可用' : busy ? '点此打断' :
+    !micOn ? '开麦说话' : state==='standby' ? direct ? '直接说话' : '点此唤回' : quiet ? '在听，只出字' : '在听';
   const notice = toast && <div className="toast glass" data-thick role="status">{toast}</div>;
   const hush = <Hush quiet={quiet} speaking={state === 'speaking'} onToggle={toggleQuiet} />;
 
@@ -441,11 +510,18 @@ export function App() {
         </div>
         <div className="top-actions glass">
           {latency && (
-            <button className="latency" data-held={latency.held ? '1' : undefined} onClick={(e) => { e.currentTarget.focus(); setOpenSettings(true); }} title={latency.held ? '上一句：说完到出声（先说了过渡语）' : '上一句：说完到出声'}>
+            <button className="latency" data-held={latency.held ? '1' : undefined} onClick={(e) => { e.currentTarget.focus(); setOpenSettings(true); }} title={latency.held ? '上一句过渡语音频到达' : '上一句说完到正文音频到达'}>
               {(latency.ms / 1000).toFixed(1)}
               <small>秒</small>
             </button>
           )}
+          {window.jarvisSample ? (
+            <button className="icon-btn sample-play" title="预览一次对话" aria-label="预览一次对话" onClick={onOrb}>
+              <svg viewBox="0 0 20 20" width="17" height="17" aria-hidden>
+                <path d="M6 4.7q0-1.3 1.2-.6l8.4 5.2q1.1.7 0 1.4l-8.4 5.2Q6 16.6 6 15.3Z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/>
+              </svg>
+            </button>
+          ) : (
           <button className="icon-btn" aria-pressed={micOn} onClick={() => micOn ? rt.stopMic() : void onOrb()}
             title={micOn ? '关掉麦克风' : '打开麦克风'} aria-label={micOn ? '关掉麦克风' : '打开麦克风'}>
             <svg viewBox="0 0 20 20" width="17" height="17" aria-hidden>
@@ -454,6 +530,7 @@ export function App() {
               {!micOn && <path d="M3 3l14 14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />}
             </svg>
           </button>
+          )}
           {rt.hud && native() && (
             <button className="icon-btn" onClick={() => native().openMainConsole?.()} title="打开主界面" aria-label="打开主界面">
               <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden>
@@ -480,10 +557,11 @@ export function App() {
 
       <main className="stage">
         <div className="voice-col">
-          <div className="orb-wrap">
+          <div className="orb-wrap" data-heard={prompt?.phase}>
             <Orb state={state} themeKey={theme} onClick={onOrb} label={label} />
             <p className="state-label" aria-live="polite">
-              {needsGesture && !quiet && state !== 'offline' ? '点一下页面，让声音出来' : label}
+              {needsGesture && !quiet && state !== 'offline' ? '点一下页面，让声音出来' :
+                prompt?<><PromptMark prompt={prompt}/><span className="intent-sr">{label}</span></>:label}
             </p>
             {hush}
           </div>
@@ -512,7 +590,9 @@ export function App() {
                 {t.user && <p className="you">{t.user}</p>}
                 {(t.reply || !t.done) && (
                   <p className="jarvis" data-cut={t.cut ? '1' : undefined}>
-                    <ActionReceipt state={t.receipt}/>{captionText(t.reply)}
+                    <ActionReceipt state={t.receipt}/>
+                    {currentCounts && !partial && !t.cut && t.done && t.id===linked.current && i===shown.length-1
+                      ? linkedText(captionText(t.reply),currentCounts) : captionText(t.reply)}
                     {!t.done && <span className="caret" />}
                     {t.cut && <span className="cut">被打断</span>}
                   </p>
@@ -531,25 +611,23 @@ export function App() {
 
         {hasCards && (
           <aside className="cards">
-            {cards.map((c) => (
-              <CardView openWiki={page=>{wikiRequest.current=page;rt.requestCard('board');}} key={c.type} card={c} onClose={() => dismiss(c.type)} />
-            ))}
+            {cards.filter(c=>c!==insetCard).map(renderCard)}
           </aside>
         )}
       </main>
 
-      {board && !openSettings && <Board receipt={!partial?shown[shown.length-1]?.receipt:undefined} notice={notice} card={board} onClose={closeBoard} caption={captionText(partial || shown[shown.length - 1]?.reply || '')} live={!!partial} label={label} state={state} hush={hush} />}
+      {board && !openSettings && <Board inset={insetCard && renderCard(insetCard)} receipt={!partial?shown[shown.length-1]?.receipt:undefined} notice={notice} card={board} onClose={closeBoard} caption={captionText(partial || shown[shown.length - 1]?.reply || '')} live={!!partial} label={boardLabel} hint={label} onVoice={window.jarvisSample || paused || state==='offline' ? undefined : onOrb} state={state} hush={hush} />}
 
       <footer className="dock">
         <nav className="chips" aria-label="调出数据">
-          <button className="chip-board glass" data-on={board ? '1' : undefined} aria-haspopup="dialog" onClick={(e) => { e.currentTarget.focus(); toggleBoard(); }} title="也可以直接说“把数据板调出来”，或按 0">
+          <button className="chip-board glass" data-pending={prompt?.kind==="board"||undefined} data-on={board ? '1' : undefined} aria-haspopup="dialog" onClick={(e) => { e.currentTarget.focus(); toggleBoard(); }} title="也可以直接说“把数据板调出来”，或按 0">
             <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden>
               <path d="M2 2h12v12H2zM2 7h12M7 7v7" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" fill="none" />
             </svg>
             数据板
           </button>
           <div className="toggles glass">{CHIPS.map(([type, name], i) => (
-            <button key={type} aria-pressed={cards.some((c) => c.type === type)} onClick={() => toggleCard(type)} title={`也可以直接说“看看${name}”，或按 ${i + 1}`}>
+            <button key={type} data-pending={prompt?.kind===type||undefined} aria-pressed={cards.some((c) => c.type === type)} onClick={() => toggleCard(type)} title={`也可以直接说“看看${name}”，或按 ${i + 1}`}>
               {name}
             </button>
           ))}</div>

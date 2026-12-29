@@ -11,6 +11,9 @@ __pycache__/
 .env.*
 voice/bin/
 voice/models/
+voice/voice-lines/
+*.voice.json
+*.pcm
 voice/mention-prior.json
 voice/speech-priors.json
 memory/tools/ocr

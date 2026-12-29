@@ -4,7 +4,7 @@
  * 只有 accept 才能把整句交给后面的聊天、记忆或动作模块。
  */
 import {askToRepeat,yieldWithReason,callsOut,continuation,referredAssistant,speakerPausing} from './speech-exchange.mjs';
-import {shift,intent,interactionQuestion,utteranceFrame,overlap} from './speech-focus.mjs';
+import {shift,intent,updateInquiry,interactionQuestion,utteranceFrame,overlap} from './speech-focus.mjs';
 import {discourse,activeClarification} from './speech-context.mjs';
 import {speechControl,clearAside} from './speech-control.mjs';
 import {LocalDirection} from './local-direction.mjs';
@@ -17,6 +17,9 @@ const name = /^(?:(?:嗨|嘿|喂|你好|哎|诶|hey|hi|hello))?(?:贾维斯|jarv
 // 只在句首、有直接呼叫上下文时接受常见同音转写，不将“小贾”等真实称呼默认当作唤醒词。
 const alias=/^(?:嘿|嗨|你好|hey)?[加假嘉佳]维斯(?=回来|你还在|帮我|继续|再说|我问|刚才)/;
 const about = /(?:贾维斯|jarvis)(?:[他它是会真好挺很又在也有的刚能这]|这个|今天|怎么又|还(?:挺|是|真|没)|一直|经常|听错|说了|说过|叫|回答|在吗这个)|(?:你看|我说|说到|那个|这个|问问|让|听说|试试|叫做).{0,5}(?:贾维斯|jarvis)/;
+// Explicitly retelling a request made of another person. The reported imperative
+// cannot acquire authority from a previous question or recent reply.
+const retold=/^(?:那|然后|刚才|刚刚)?我(?:刚刚|刚才|刚|之前|昨天|今天|也|还|是|当时){0,3}(?:跟|对|和|向)(?:我(?:的)?)?(?:同学|同事|室友|老师|朋友|同桌|爸妈|爸爸|妈妈|爸|妈|他|她|小[一-龥]{1,2}|老[一-龥])(?:说|讲|问|提|交代|喊)(?:过|了|的是)?(?:请|你|帮我|把|打开|播放|能不能|让我|给我|发|删除|关闭|贾维斯|查一下|找一下)/;
 const quote = /^(?:(?:我|你|他|她|它|老师|同学|朋友|室友|刚才|刚刚|视频里?|电影里?|电视里?|直播里?|录音里?|书上|台词|这句话|这句|这里|这段话|有人|人家|如果|比如|当我|上面|他刚才|你刚才|我刚才|我刚刚|别人|妈妈|小[王李张陈赵刘]){1,3})(?:在|刚|刚才|刚刚|刚刚在|一直|还|跟我|跟你|对我|对他说|跟他说|有|总是|会|就|又)?(?:说过?|问过?|提到|讲过?|念|喊|读|告诉我|写着|叫了|叫我|让你|听到|听见|里面说)|^(?:如果|假如|当|比如|举例|有人|电影|小说|电视|视频|歌词|台词).{0,18}(?:停|说|贾维斯|jarvis)|(?:这句话|这几个字|这句台词|这个词|怎么念|怎么翻译|什么意思)$|^(?:hesaid|shesaid|theysaid)/;
 const titleCall=/^(?:喂|哈喽|你好|hello|hi|嗨|哎)?[\p{Script=Han}]{1,3}(?:总监|主管|经理|师傅|总|老师|医生|院士|助教|同学|学姐|学长|师兄|师姐|教授|阿姨|叔叔|工)(?:您好?|你|请|麻烦|我|咱们|早|晚|帮)/u;
 const foreignAgent=/^(?:(?:hey|ok|okay|hi|你好|嗨|嘿|黑)?(?:siri|alexa|google|小爱同学|(?:音箱|音响|天猫|小艺|小布|小冰){2}|小度(?:小度)?|天猫精灵)|(?:claude|codex|豆包|小爱|gemini)(?:请|帮|给|你|打开))|(?:我去|改用|换到|我先用|去找).{0,9}(?:豆包|小爱|小度|siri|claude|chatgpt|gemini|另一个助手)/;
@@ -158,6 +161,10 @@ export function decideTurn(q) {
   }
   // 硬性静默、外部录音、回声、转述和分句判断在先。精确面板语法与
   // 当前对话的试听确认无需再交给脱离上下文的分类器投票。
+  if(!named && retold.test(t))return choice('ignore','向旁人转述指令',{deterministic:true});
+  if(!q.away && !busy && !q.uncertain && (named || q.first || q.afterName || q.dialogueOpen)
+      && !mentioned && updateInquiry(body))
+    return choice('accept','追问新增资料如何判断',{returning:!!named,deterministic:true});
   if(panel && (named || !q.away && (fresh || q.afterName || q.dialogueOpen || q.localCommand)))
     return choice('accept','明确的本机面板指令',{returning:!!named,deterministic:true});
   // 始终先执行通话、回声和静默门控。仅在正在等对方指令时，

@@ -100,11 +100,14 @@ export function AtlasExplorer({data,navigation,refresh}:{data:AnalyticsSnapshot;
   const reset=useCallback((f:AtlasFocus)=>{setOpened([]);setPulse(null);go(f);},[go]);
   useEffect(()=>{
     const onKey=(e:KeyboardEvent)=>{
-      if (e.key==='Escape' && (nav.view!=='overview' || pulse || file || document.querySelector('.sky-foot button'))) {
+      if (e.key!=='Escape' || document.querySelector('.board-inset')) return;
+      const back=document.querySelector<HTMLButtonElement>('.sky-foot [data-reset-map]');
+      const recent=document.querySelector<HTMLButtonElement>('.sky-recent[aria-pressed="true"]');
+      if (nav.view!=='overview' || pulse || file || back || recent) {
         e.preventDefault();e.stopPropagation();
         if (file) { setFile(undefined); if (pulse || nav.view==='filter') reset(home); return; }
         if (nav.view==='topic') { reset({view:'course',course:nav.course}); return; }
-        const back=document.querySelector<HTMLButtonElement>('.sky-foot button');
+        if (recent) { recent.click();return; }
         if (back) back.click();else reset(home);
       }
     };

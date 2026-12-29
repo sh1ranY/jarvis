@@ -8,6 +8,8 @@ I talk to my Mac, and it answers from 18,902 of my own files. Ask what a colleag
 
 The full installation stays on my Mac. Here you can run the interface and test the voice, retrieval, wiki and command rules with fictional data. The measurements below describe the installation or the experiments named in each section.
 
+**[Preview a conversation](https://sh1rany.github.io/jarvis/demo/?scene=preview).** A small symbol shows the topic before the study card appears. Press Esc to cancel the preview, or use the play button to try another example. In [Messages](https://sh1rany.github.io/jarvis/demo/?scene=messages), select a count in the reply to filter the list. On the map, choose **Recent only** to focus on files edited in the last seven days. The preview replays fictional events. Its timing does not measure speech recognition.
+
 **Try a draft.** In the [browser demo](https://sh1rany.github.io/jarvis/demo/), choose **Dictate → Insert sample**, change the sampling interval, then choose **Add to input**. The text waits in the composer until you send it. You can also discard it. This demo uses a sample transcript, leaves the microphone off and keeps your edits in the tab.
 
 **Explore the [library map](https://sh1rany.github.io/jarvis/demo/?scene=map).** Each dot represents a file. Amber marks edits in the seven days before the sample snapshot. Hover to see the file, click for details, scroll to zoom and drag to pan. Choose a section to see its file and passage counts. The vector total covers the entire library. Narrow screens show the same files in a list.

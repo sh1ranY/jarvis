@@ -728,6 +728,15 @@ b {
   gap: var(--s12);
   padding: var(--s8) 0;
 }
+.timeline-row .course {
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  white-space: normal;
+}
+.board-col .timeline-row {grid-template-columns: minmax(0, 1fr) auto}
+.board-col .timeline-row .track {grid-column: 1 / -1;order: 3}
 .track {
   position: relative;
   height: 2px;
@@ -1486,7 +1495,24 @@ dialog h2:focus {
   margin-left: auto;
   font-size: var(--f13);
   color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s8);
+  padding-inline: var(--s8);
+  border-radius: var(--r999);
+  border: 1px solid transparent;
 }
+.board-state::before {
+  content: '○' / '';
+  font-size: var(--f12);
+  line-height: 1;
+}
+.board-state:is([data-state='listening'], [data-state='speaking'])::before {
+  content: '●' / '';
+}
+.board-state:disabled { cursor: default; }
+.board-state:is(:hover,:focus-visible):enabled { border-color: currentColor; }
+.board-state:active:enabled { color: var(--you); }
 .board-state[data-state='listening'] {
   color: var(--you);
 }
@@ -2548,6 +2574,8 @@ dialog h2:focus {
 }
 @media (width < 600px) {
   .board-top:has(.hush[data-on]) .hush { gap: var(--s4); padding-inline: var(--s4); }
+  .board-top .hush-help { display: none; }
+  .board-top .dim { display: flex; flex-wrap: wrap; column-gap: var(--s4); line-height: var(--lh-control); }
 }
 .voice[data-on] { box-shadow: inset 0 0 0 1px var(--jarvis), var(--lift); }
 .job-btn[data-main], .atlas-file button.atlas-ask.glass-flat {
@@ -2749,6 +2777,26 @@ dialog h2:focus {
   scroll-padding-block: var(--start) var(--tail);
 }
 .board .board-grid { padding-inline: var(--gutter); }
+.board-inset {
+  position: absolute;
+  z-index: 3;
+  top: var(--head);
+  right: var(--gutter);
+  width: min(var(--rail), calc(100% - 2 * var(--gutter)));
+}
+.board-inset .card {
+  max-height: calc(100dvh - var(--head) - var(--tail) - var(--s12));
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.board-inset .card > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--card);
+  box-shadow: 0 0 0 var(--s12) var(--card);
+}
 .caption-wrap.glass {
   position: absolute;
   inset-inline: var(--edge);
@@ -2809,6 +2857,10 @@ dialog h2:focus {
   .board-state { grid-area: 2 / 3 / 3 / 5; max-width: none; }
   .board-switch button { padding-inline: var(--s8); }
   .board-state { font-size: var(--f12); }
+}
+@media (width < 600px) {
+  .board-state { padding-inline: var(--s4); gap: var(--s4); }
+  .board-state::before { display: none; }
 }
 
 :root[data-hud] .app[data-cards] { --dock: calc(var(--control) + var(--control) + var(--s32) + env(safe-area-inset-bottom)); }
@@ -3122,4 +3174,117 @@ dialog h2:focus {
 .source-excerpt.source-static:hover {color:var(--text-2)}
 @media (prefers-reduced-motion: no-preference) {
   .pinned-star i { animation:pinpoint .26s ease-out; }
+}
+
+/* 命令只有一个标识。冷色听取，暖色处理，真实数据抵达后才画数值。 */
+.intent-sr {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.orb-wrap[data-heard] .state-label {display:flex;align-items:center;justify-content:center}
+.heard-kind {color:var(--you);display:inline-flex;align-items:center;line-height:var(--lh-control);gap:var(--s8);white-space:nowrap}
+.heard-kind b {font-weight:var(--w500)}
+.heard-kind[data-phase=work] {color:var(--jarvis)}
+.fibre {width:clamp(48px,14vw,118px);height:20px;overflow:visible}
+.heard-kind .intent-mark {flex:none}
+.chips [data-pending] {color:var(--you);box-shadow:inset 0 0 0 1px currentColor}
+.chips .toggles [data-pending] {border-radius:var(--r999)}
+@media (width < 600px) {
+  .app[data-talking] .fibre {display:none}
+}
+.card[data-type] > header .intent-mark {color:var(--jarvis);flex:none;width:18px;height:18px}
+.card[data-type] > header:has(.intent-mark) {gap:var(--s8)}
+.card[data-type] > header:has(.intent-mark) .dim {margin-left:var(--s4);min-width:0}
+.card[data-type] > header:has(.intent-mark) h3 {letter-spacing:.035em;color:var(--text);font-size:var(--f15)}
+.card[data-type] > header .icon-btn {flex:none}
+.activity-strip {margin:var(--s8) 0 var(--s16);color:var(--you)}
+.scan-stats {min-height:var(--control);display:flex;align-items:center;cursor:crosshair;touch-action:pan-y;border-radius:var(--r8)}
+.trace-plot {height:48px;width:100%;overflow:visible;display:block;pointer-events:none}
+.trace-item {transform-box:fill-box;transform-origin:center bottom}
+.trace-item[data-selected] {color:var(--jarvis)}
+.trace-item[data-quiet] {opacity:.48}
+.trace-note {
+ color:var(--text-3);display:flex;align-items:center;justify-content:space-between;gap:var(--s12);
+ font-size:var(--f12);line-height:var(--lh-body);font-variant-numeric:tabular-nums;min-height:20px;
+}
+.trace-note span {white-space:nowrap}
+.trace-note:not(:has(b)) {flex-wrap:wrap;row-gap:0}
+.trace-note:not(:has(b)) span {white-space:normal;overflow-wrap:anywhere}
+.trace-note b {color:var(--text);font-weight:var(--w500);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.activity-strip[data-daily] {margin-top:var(--s16)}
+.card[data-type='messages'] .tally-number {font-variant-numeric:tabular-nums;letter-spacing:-.028em}
+.card[data-type='messages'] .tally:hover[aria-pressed] .tally-number {color:var(--jarvis)}
+.card[data-type='messages'] .tally[data-empty] .tally-number {color:var(--text-3)}
+.card[data-type='messages'] .tally-label {line-height:var(--lh-title)}
+.card[data-type='messages'] .tally {border-bottom:1px solid var(--line)}
+.card .direction-rail {background:var(--line-strong)}
+@media (prefers-reduced-motion:no-preference) {
+  .fibre path {stroke-dasharray:1;animation:listen-line .38s cubic-bezier(.16,.71,.2,1) backwards}
+  .fibre path:nth-child(3n+1) {animation-delay:.03s}
+  .fibre path:nth-child(3n+2) {animation-delay:.06s}
+  .heard-kind .intent-mark path {stroke-dasharray:1;animation:listen-line .29s ease-out both}
+  .heard-kind b {animation:heard-arrive .23s cubic-bezier(.22,.71,.19,1) both}
+  .heard-kind[data-phase=work] .fibre {animation:listen-breathe 1.65s ease-in-out 6 alternate}
+  .trace-item {transition:opacity .14s ease,color .12s ease}
+  .card .tally[aria-pressed] {transition:transform .2s cubic-bezier(.23,.85,.28,1)}
+  .card .tally[aria-pressed]:active {transform:scale(.98)}
+  .card .tally:hover[aria-pressed] .tally-icon {transform:translateY(-1px)}
+  .card .chat-head {transition:color .15s}
+  .card .chat:hover .chat-head {color:var(--you)}
+}
+@keyframes listen-line {from {stroke-dashoffset:1} to {stroke-dashoffset:0}}
+@keyframes heard-arrive {from {opacity:0;transform:translateY(4px)} to {opacity:1;transform:none}}
+@keyframes listen-breathe {from {opacity:.58;transform:scaleY(.75)} to {opacity:1;transform:scaleY(1.04)}}
+
+
+.sky-guide {position:absolute;inset:0;color:var(--you);pointer-events:none}
+.sky-label[data-highlighted] b, .sky-label[data-highlighted] small {color:var(--you)}
+.sky-label[data-highlighted] b {font-weight:var(--w600)}
+.sky .sky-recent {
+ font-size:var(--f12);font-variant-numeric:tabular-nums;color:var(--text-2);line-height:var(--lh-title);
+ min-height:var(--control);margin-top:var(--s4);padding:0 var(--s8);margin-left:calc(-1 * var(--s8));
+ border:1px solid var(--line-strong);border-radius:var(--r999);background:var(--bg)
+}
+.sky-recent span {color:var(--jarvis);margin-left:var(--s4);font-weight:var(--w500)}
+.sky .sky-recent:hover,.sky .sky-recent[aria-pressed=true] {border-color:var(--jarvis);background:var(--card)}
+.sky[data-filter=recent] .sky-label small {color:var(--jarvis)}
+@media (prefers-reduced-motion:no-preference){
+ .sky-label b,.sky-label small {transition:color .14s ease}
+ .sky-guide {animation:sky-locate .15s ease-out}
+ .sky .sky-recent {transition:background .18s ease,border-color .18s ease}
+}
+@keyframes sky-locate {from{opacity:.28} to{opacity:1}}
+
+.number-link {
+ position:fixed;top:0;left:0;z-index:3;pointer-events:none;color:var(--jarvis);background:var(--bg);
+ font-size:var(--f22);font-weight:var(--w500);font-variant-numeric:tabular-nums;
+ border-radius:var(--r8);line-height:var(--lh-title)
+}
+.chat[data-picked] {
+ background:color-mix(in srgb,var(--jarvis) 9%,transparent);
+ box-shadow:calc(-1 * var(--s8)) 0 0 color-mix(in srgb,var(--jarvis) 9%,transparent),
+   calc(-1 * var(--s8) - var(--s2)) 0 0 var(--jarvis);
+}
+.chat[data-picked] .chat-head b,.chat[data-picked] .chat-n {color:var(--jarvis)}
+.sky-connector {z-index:1}
+.sky .sky-tip {z-index:3}
+
+.intent-journey {position:fixed;top:0;left:0;pointer-events:none;z-index:4;color:var(--you);overflow:visible}
+
+/* The phrase keeps its typographic position when it becomes interactive. */
+.jarvis .amount-in-reply {
+  display:inline;vertical-align:baseline;background:transparent;padding:0;margin:0;
+  font:inherit;color:inherit;line-height:inherit;letter-spacing:inherit;
+  border:0;text-align:inherit;white-space:pre-wrap;cursor:pointer
+}
+.amount-in-reply span {
+  text-decoration-line:underline;text-decoration-style:dotted;text-underline-offset:.22em;
+  text-decoration-color:color-mix(in srgb,var(--jarvis) 64%,transparent);text-decoration-thickness:1px
+}
+.jarvis .amount-in-reply:is(:hover,:focus-visible) {color:var(--jarvis)}
+.jarvis .amount-in-reply:is(:hover,:focus-visible) span {text-decoration-style:solid}
+.app:has(.amount-in-reply[data-tally="0"]:is(:hover,:focus-visible)) aside .tally:nth-child(1),
+.app:has(.amount-in-reply[data-tally="1"]:is(:hover,:focus-visible)) aside .tally:nth-child(2),
+.app:has(.amount-in-reply[data-tally="2"]:is(:hover,:focus-visible)) aside .tally:nth-child(3) {
+  border-color:var(--jarvis);color:var(--jarvis)
+}
+@media(prefers-reduced-motion:no-preference) {
+  .jarvis .amount-in-reply {transition:color .14s ease}
 }

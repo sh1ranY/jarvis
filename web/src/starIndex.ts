@@ -18,12 +18,13 @@ export function starIndex(points:Point[],drilled:boolean) {
     next[i]=heads[bucket];
     heads[bucket]=i;
   }
-  function near(x:number,y:number,tolerance:number) {
+  function near(x:number,y:number,tolerance:number,onlyRecent=false) {
     if (!(tolerance>0) || Math.abs(x)>EDGE+tolerance || Math.abs(y)>EDGE+tolerance) return -1;
     const x1=cell(x-tolerance),x2=cell(x+tolerance),y1=cell(y-tolerance),y2=cell(y+tolerance);
     let best=tolerance*tolerance,index=-1;
     for(let j=y1;j<=y2;j++) for(let i=x1;i<=x2;i++) {
       for(let n=heads[i+SIDE*j];n!==-1;n=next[n]) {
+        if(onlyRecent&&!points[n].recent)continue;
         const dx=xy[2*n]-x,dy=xy[2*n+1]-y,d=dx*dx+dy*dy;
         if(d<best) {best=d;index=n;}
       }

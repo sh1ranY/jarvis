@@ -49,7 +49,12 @@ const askToReport=/(?:能不能|你能|请|可以|帮我|麻烦你|只|直接|�
 
 // Discussing the voice settings must not *apply* the setting. Scope the
 // interrogative itself to the assistant rather than matching a quoted “停”.
+// The listener is the subject of the question, even when the object
+// describes a side conversation. A quoted instruction must never match.
+const addressQuestion=/^(?:那|请问|我想问一下|我想知道|我(?:刚才|刚刚)?问的是)?你(?:今天|现在|刚才|到底|是|会|能|平时|一般|又){0,3}(?:怎么(?:样)?|如何|怎样)(?:来|去|才能|才|能)?(?:听出来|分辨出?|判断出?|区分出?|识别出?|知道|确定)(?:的|出来|一下)?我(?:是|现在|刚才|正|在|正在){0,3}(?:跟|和|对)(?:谁|谁在|别人|其他人|旁人|你)(?:说话|讲话|聊天|聊(?:天)?|说|讲)(?:还是(?:在)?(?:跟|和|对)?(?:你|别人|其他人)(?:说话|讲话|聊天|聊|说|讲)?)?(?:的|呢|啊|吗){0,2}$/;
+export function addressingQuestion(s) {return addressQuestion.test(s)}
 export function interactionQuestion(s) {
+  if(addressingQuestion(s))return true;
   if (!/^(?:请|我(?:想|希望|现在|只想|要|一直|还是|就想|有个问题)|如果|假如|怎样|怎么|怎么样|什么|那你|你怎么|你会|你能|如何|当我|告诉我|能不能|比如我|为什么)/.test(s))return false;
   if (/(?:我现在|我先|先别|请你|马上|你先|暂时|一下|先)(?:闭嘴|别说|别讲|等一下|安静|别出声|接电话)|(?:(?<!而)不是在跟你|别插嘴|有人打来)/.test(s))return false;
   if (/^(?:请|请你|能不能|你能不能|可以)?(?:告诉我|解释|说明|解释一下|讲一下|说一下|我想知道)/.test(s) &&
@@ -157,3 +162,7 @@ export function intent(s,q){
   if(shared && (/(?:我想|我觉得|再说|再讲|看一下|没说完|接着刚才|还有|上一个|刚才你|你刚才|重点是|换个|改成|改用|改做)/.test(s)))return 'followup';
   if (!busy && immediate && /^(?:那|然后|这个|嗯|对了|呃|其实|我|你|那你|就是|现在|再|可以){0,6}(?:想让你|需要你|希望你|能帮|可不可以|能不能|给我|你帮我|你先|你就|刚刚说的|刚才说的|上次说的|我的意思是|想听|想问|想知道|帮我|告诉我|给你说的|说到|你听我)/.test(s))return 'followup';
 }
+
+// An incoming file is a subject of a question, never an instruction to open or change it.
+export const updateInquiry = text =>
+  /^(?:那|然后)?(?:如果|要是|假如)?(?:每天|以后|下学期|下个学期)?(?:又|再)?(?:来|收到|增加|有|多|加进来|进来)了?新(?:的)?(?:数据|课件|文档|资料|文件)(?:了|进来|的时候)?你(?:又|会|是|要|一般|平时|打算){0,2}(?:怎么|怎样|如何)(?:判断|区分|识别|确定)(?:变化|更新|的|呢|啊|吗|呀){0,2}$/.test(text)

@@ -221,6 +221,37 @@ class Decision:
     uncertain: bool = False
 
 
+_WH = re.compile(r'谁|怎么|如何|什么|哪里|多少')
+_OBJECT_ACTION = re.compile(r'请|叫|让|帮我|转述|原话|复述|他说|她说|我说|告诉他|点开|启动|运行|点击|移动|播放|放歌|暂停|音量|切换|修改|编辑|撤销|重命名|复制|下载|搜索|帮你开|窗口|播放器|贾维斯|[a-z\d]')
+
+
+def disputed_question(*texts):
+    """Only re-listen to plain questions sharing both their opening and question word."""
+    keys = [signature(t) for t in texts]
+    if not keys or len(set(keys)) < 2 or len({k[:2] for k in keys}) != 1:
+        return False
+    return (all(6 <= len(k) <= 46 and not (_OBJECT_ACTION.search(k) or _DENY.search(k)
+                or _CRITICAL.search(k) or _SHOW.search(k) or _HIDE.search(k)
+                or _REPORT.search(k) or _FOREIGN.match(k)) for k in keys)
+            and bool(set.intersection(*(set(_WH.findall(k)) for k in keys)))
+            and similar(*keys[:2]) < .80)
+
+
+def confirm_terms(winner, fast, apple, mlx, vocab):
+    """A third local noun can corroborate an exact homophone. Select a whole hypothesis."""
+    terms = getattr(vocab, 'glossary', ())
+    if (winner.uncertain or not terms or not mlx or not disputed_question(fast, apple,
+            mlx.replace('知不知道', '知道')) or similar(signature(fast), signature(apple)) < .52):
+        return winner
+    for term in _TECH_WORDS:
+        if term not in terms or term not in mlx or term in winner.text:
+            continue
+        for key, raw in (('apple', apple), ('sensevoice', fast)):
+            if term not in raw and term in safe_repair(raw, vocab):
+                return Decision(raw, key)
+    return winner
+
+
 def select_result(fast, apple, mlx, glossary=()):
     """Choose one whole transcript, never splice digits, commands, or negatives between engines."""
     values = {k: v.strip() for k, v in (('sensevoice',fast),('apple',apple),('mlx',mlx))
@@ -271,6 +302,14 @@ def select_result(fast, apple, mlx, glossary=()):
         exact = {action_key(v) for v in values.values()}
         conflict = conflict or (len(exact)>1 or len(polarities)>1 or len(quantities)>1 or len(critical)>1 or
                     len(values)<2)
+    # Resolve a spelling-only dispute before the panel gate. Require one
+    # literal reading and agreement of every complete command. Never rewrite
+    # what was heard or suppress a protected-action conflict.
+    if len(keys)>1 and any('待办面板' in v for v in values.values()):
+        from focus import task_label
+        normalized={k:signature(task_label(v)) for k,v in values.items()}
+        if len(set(normalized.values()))==1:
+            keys=normalized
     winner,unclear=panel_result(keys,winner)
     return Decision(values[winner], winner, conflict or unclear)
 

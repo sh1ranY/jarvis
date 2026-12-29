@@ -73,8 +73,8 @@ function sampleJob({id,act}) {
   emit({...card(cards.task),refresh:true})
 }
 const results={
-  messages:[messages,'There are 27 notifications and emails across three contacts and one group.'],
-  history:[history,'You sent nine messages and received 21. Two records have no direction.'],
+  messages:[messages,'You have 27 notifications and emails from 3 contacts and 1 group.'],
+  history:[history,'There are 32 records across 2 contacts and 1 group. You sent 9 and received 21. Two records have no direction.'],
   sources:[references,'A leaning post caused the offset. Three sources describe the repair.'],
   today:[today,'Resend the tide figure with the time zone, then review the deadlock diagrams.'],
   deadlines:[deadlines,'The first exam is SYS310 on 30 June.'],
@@ -92,7 +92,7 @@ function sampleTurn(key,turn,text=samples[key].prompt) {
   }
   if (key==='today') result=cards.today
   if (key==='map') result={...result,today:cards.today}
-  return [{t:'user',turn,text},{t:'card',turn,card:result},{t:'reply_delta',turn,text:reply},{t:'reply_done',turn,text:reply}]
+  return [{t:'user',turn,text},{t:'card',turn,originUtt:turn,openedBy:'sample',card:result},{t:'reply_delta',turn,text:reply},{t:'reply_done',turn,text:reply}]
 }
 
 const talk=[['What fixed the offset at the buoy?','A leaning post. After it was tightened on 3 May, the tide staff and the buoy agreed within 0.5 cm across a full cycle.'],
@@ -106,20 +106,19 @@ export const scenes={
   standby:[mic,st('standby')],
   ...Object.fromEntries(Object.keys(samples).map(key=>[key,[mic,...sampleTurn(key,'sample-'+key),st('listening')]])),
   search:[mic,st('thinking'),focusOn({view:'overview'}),hits],
-  daily:[mic,st('listening'),card(board)],
+  daily:[mic,st('listening'),card({...board,initialTab:'daily'})],
   wiki:[st('standby'),focusOn({view:'wiki'})],
   page:[st('standby'),focusOn({view:'wiki',page:'w6'})]
 }
 
 const api={'/api/conversations':{messages:[]},'/api/cards/today':{card:today},'/api/rt/status':{ok:true},'/api/devices':{devices:[],waiting:false,locked:false},
-  '/api/voices':{current:'b1',voices:[['b1','管家 1','管家'],['s1','学长 1','学长'],['f1','女声 1','女声']].map(([id,label,group])=>({id,label,group}))},
-  '/api/rt/metrics':{medianSpeechEndToFirstAudioMs:1600,recent:[]}}
+}
 // The public demo exercises the review step only. No audio or input leaves this tab.
 window.jarvisSample = {
   text: 'The buoy now samples every ten minutes. Keep this as a draft.',
   hints: [{ at: 1200, notes: ['Check the interval against the log.'] }],
 }
-const settings = { idleSec: 180, bargeIn: 'auto', addressMode: 'auto' }
+const settings = { speechMode: 'balanced', idleSec: 180, bargeIn: 'auto', addressMode: 'auto' }
 const real=window.fetch.bind(window)
 window.fetch=async(input,init)=>{
   const u=new URL(typeof input==='string'?input:input.url,location.href)
@@ -132,7 +131,30 @@ window.fetch=async(input,init)=>{
   return new Response(JSON.stringify(json),{headers:{'content-type':'application/json'}})
 }
 const emit=m=>window.__jarvisRt.emit(m)
-let turn=9
+// The cue is a cancellable illustration. Only the matching finished request may open a card.
+let pending
+function clearPreview() {
+  if (!pending) return
+  clearTimeout(pending.timer)
+  emit({t:'cue',utt:pending.id})
+  pending=undefined
+}
+function preview(key,id,text,delay) {
+  clearPreview()
+  const commit=()=>{
+    pending=undefined
+    if (document.hidden) {emit({t:'cue',utt:id});return}
+    for (const item of sampleTurn(key,id,text)) emit(item)
+  }
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return commit()
+  emit({t:'cue',utt:id,kind:samples[key].type})
+  pending={id,timer:setTimeout(commit,delay)}
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearPreview()})
+window.addEventListener('keydown',e=>{if(e.key==='Escape')clearPreview()})
+window.addEventListener('pointerdown',clearPreview,true)
+let turn=9, sceneIndex=0
+const playlist=['study','messages','sources','attention','deadlines','jobs','history','today','map']
 window.WebSocket=class {
   static OPEN=1
   readyState=1
@@ -141,14 +163,16 @@ window.WebSocket=class {
   send(raw){
     if (typeof raw!=='string') return
     const m=JSON.parse(raw)
+    if (m.t==='sample_preview') {
+      const key=playlist[sceneIndex++ % playlist.length]
+      return preview(key,'t'+turn++,samples[key].prompt,900)
+    }
+    if (['task','card','text','dismiss','stop'].includes(m.t)) clearPreview()
     if (m.t==='task') return sampleJob(m)
     if (m.t==='card'&&Object.hasOwn(cards,m.type)) setTimeout(()=>emit(card(cards[m.type])),0)
     if (m.t==='text') {
       const id='t'+turn++,key=sampleFor(m.text)
-      if (key) {
-        for (const item of sampleTurn(key,id,m.text)) emit(item)
-        return
-      }
+      if (key) return preview(key,id,m.text,170)
       const reply='This demo uses sample data. Try typing messages, history, sources, today, deadlines, study, attention, jobs or map.'
       emit({t:'user',turn:id,text:m.text})
       emit({t:'reply_delta',turn:id,text:reply})
@@ -163,6 +187,13 @@ if (query.has('theme')) localStorage.setItem('jarvis.theme',query.get('theme'))
 const wait=setInterval(()=>{
   if (!document.querySelector('.app')||!window.__jarvisRt) return
   clearInterval(wait)
+  emit({t:'settings',settings})
   const key=query.get('scene')
+  if (key==='preview') {
+    emit(mic)
+    emit(st('listening'))
+    const first=playlist[sceneIndex++]
+    return preview(first,'sample-preview',samples[first].prompt,1000)
+  }
   for (const m of Object.hasOwn(scenes,key)?scenes[key]:scenes.talk) m.t==='analytics_hits'?setTimeout(()=>emit(m),700):emit(m)
 },50)

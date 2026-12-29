@@ -87,6 +87,10 @@ export function StarMap({data,course,selected,hits,arrival,go,pick,refresh}:Prop
   };
   const drag=useRef<{x:number;y:number;before:typeof initial;moved:boolean}|undefined>(undefined);
   const [hover,setHover]=useState<Aim>();
+  const [recentOnly,showRecent]=useState(false);
+  const [aimed,aimSector]=useState('');
+  const focused=recentOnly && !hits.length && !selected;
+  useLayoutEffect(()=>{ if(hits.length||selected)showRecent(false); },[hits,selected]);
   const inspect=useCallback((file:AtlasNode)=>{setHover(undefined);pick(file);},[pick]);
   const [theme,setTheme]=useState(0);
   const darkSystem=useMedia('(prefers-color-scheme: dark)');
@@ -123,7 +127,8 @@ export function StarMap({data,course,selected,hits,arrival,go,pick,refresh}:Prop
     field.addEventListener('wheel',wheel,{passive:false});
     return ()=>{clearTimeout(timerId.current);timerId.current=0;resize.disconnect();observer.disconnect();field.removeEventListener('wheel',wheel);};
   },[reserve]);
-  useLayoutEffect(reset,[course,data,hits]);
+  useLayoutEffect(()=>{reset();aimSector('')},[course,data,hits]);
+  useLayoutEffect(()=>setHover(undefined),[focused]);
   useLayoutEffect(()=>{
     if (!hover?.inspect) return;
     const guard=setTimeout(()=>setHover(old=>old===hover ? undefined:old),3500);
@@ -135,10 +140,25 @@ export function StarMap({data,course,selected,hits,arrival,go,pick,refresh}:Prop
   const pinned=useMemo(()=>selected && selected.position!=null ?
     points.findIndex(p=>p.topic===selected.parent && p.position===selected.position) : -1,
     [points,selected]);
+  // Existing cyclic layout is unchanged. Where many files share a timestamp,
+  // normalize their halo against density in a small, bounded spatial histogram.
+  const diffusion=useMemo(()=>{
+    const bins=new Uint16Array(96*96),cell=new Uint16Array(points.length);
+    for(let i=0;i<points.length;i++){
+      if(!points[i].recent)continue;
+      const j=Math.floor((xy[2*i]+1.1)*43)+96*Math.floor((xy[2*i+1]+1.1)*43);
+      bins[j]++;cell[i]=j;
+    }
+    return Float32Array.from(cell,k=>Math.sqrt(6/(5+Math.max(1,bins[k]))));
+  },[points,xy]);
   const recentCount=useMemo(()=>points.reduce((n,p)=>n+Number(p.recent),0),[points]);
+  const sectorStats=useMemo(()=>sectors.map(s=>({
+    recent:s.points.reduce((n,p)=>n+Number(p.recent),0),
+    month:s.points.reduce((n,p)=>n+Number(p.days<30),0),
+  })),[sectors]);
   const aimAt=(x:number,y:number,touch=false)=>{
     if (R<=0) return;
-    const i=near((x-cx)/R,(y-cy)/R,(touch?12:6)/R);
+    const i=near((x-cx)/R,(y-cy)/R,(touch?12:6)/R,focused);
     if (i<0) return;
     return {point:points[i],x:cx+xy[2*i]*R,y:cy+xy[2*i+1]*R};
   };
@@ -165,7 +185,10 @@ export function StarMap({data,course,selected,hits,arrival,go,pick,refresh}:Prop
   },[theme,darkSystem]);
   const from=useRef<string|undefined>(undefined);
   const started=useRef(0);
-  const animation=useRef('');
+  const animation=useRef<string|undefined>(undefined);
+  const entry=useRef(true);
+  const recentTransition=useRef(0);
+  const wasFocused=useRef(false);
   useLayoutEffect(()=>{
     if (!w || R<=0) return;
     const el=canvas.current!,ctx=el.getContext('2d')!,base=layer.getContext('2d')!;
@@ -175,9 +198,22 @@ export function StarMap({data,course,selected,hits,arrival,go,pick,refresh}:Prop
     const dark=color('is-dark')==='1',ink=color('text'),cold=color('you'),gold=color('jarvis');
     const key=[course,arrival?data.generatedAt:'',...hits.map(h=>h.file)].join('/');
     if (key!==animation.current) {
+      entry.current=animation.current===undefined && !hits.length && !course && !arrival;
       animation.current=key;started.current=performance.now();from.current=prior.current;prior.current=course;
     }
     const change=from.current!==course;
+    if(wasFocused.current!==focused) {
+      recentTransition.current=performance.now();
+      wasFocused.current=focused;
+    }
+    const opening=entry.current && view===initial && !focused;
+    const quiet=reduce || document.hidden;
+    const recent=color('recent');
+    const illuminated=base.createRadialGradient(cx,cy,R*.22,cx,cy,R*1.15);
+    illuminated.addColorStop(0,cold+'00');
+    illuminated.addColorStop(.30,gold+(dark?'0a':'08'));
+    illuminated.addColorStop(.67,cold+(dark?'0b':'0e'));
+    illuminated.addColorStop(1,cold+'00');
     const ends=new Map<string,{x:number;y:number}>();
     const box=found.current!;
     for (const button of box.querySelectorAll('button')) {
@@ -195,8 +231,10 @@ export function StarMap({data,course,selected,hits,arrival,go,pick,refresh}:Prop
     });
     const circle=(r:number)=>{base.beginPath();base.arc(cx,cy,r,0,turn);};
     const rings=[.6,7,30,180];
-    function paint(t:number) {
+    function paint(t:number,phase:number,dim:number) {
       base.setTransform(d,0,0,d,0,0);base.clearRect(0,0,w,h);
+      base.globalAlpha=1;base.fillStyle=illuminated;
+      base.fillRect(cx-R*1.18,cy-R*1.18,R*2.36,R*2.36);
       base.strokeStyle=ink;base.globalAlpha=.1;
       for (const days of rings) {circle(R*radius(days));base.stroke();}
       base.globalAlpha=.28;
@@ -207,7 +245,12 @@ export function StarMap({data,course,selected,hits,arrival,go,pick,refresh}:Prop
       base.globalCompositeOperation='source-over';
       const magnify=Math.sqrt(view.z);
       const intensity=Math.min(dark?.34:.58,(dark?9:15)/Math.sqrt(Math.max(1,recentCount)));
-      const amber=color('recent');
+      const amber=recent;
+      const reach=phase*1.22;
+      if(opening && phase<1) {
+        base.strokeStyle=cold;base.globalAlpha=.17*Math.sin(Math.PI*phase);
+        circle(R*(.23+.84*(1-(1-phase)**1.7)));base.stroke();
+      }
       for(let i=0;i<points.length;i++) {
         const p=points[i];
         let x=cx+xy[i*2]*R,y=cy+xy[i*2+1]*R;
@@ -218,21 +261,26 @@ export function StarMap({data,course,selected,hits,arrival,go,pick,refresh}:Prop
           x=cx+Math.sin(a)*r;y=cy-Math.cos(a)*r;
         }
         if(x < -16 || x > w+16 || y < -16 || y > h+16) continue;
-        const s=p.s*magnify;
+        // The hit test stays truthful during the reveal. The point itself never
+        // moves with a decorative wave, only its light and apparent diameter change.
+        const light=opening&&phase<1?Math.max(.04,Math.min(1,(reach-p.r*.74+.04)*4)):1;
+        const weight=light*(p.recent?1:1-dim);
+        if(weight<.01)continue;
+        const s=p.s*magnify*(p.recent?1+dim*.34:1)*(.65+.35*light);
         if (p.recent) {
           const halo=Math.min(11,2.4+s*1.6);
-          base.globalAlpha=intensity;
+          base.globalAlpha=intensity*light*diffusion[i];
           base.drawImage(lamp,x-halo,y-halo,2*halo,2*halo);
         }
-        base.globalAlpha=p.alpha;
+        base.globalAlpha=p.alpha*weight*(p.recent?.26+.74*diffusion[i]:1);
         base.fillStyle=p.recent ? (dark?amber:gold) : cold;
         if (s<1.65) base.fillRect(x-s/2,y-s/2,s,s);
         else {base.beginPath();base.arc(x,y,s/2,0,turn);base.fill();}
       }
       base.globalCompositeOperation='source-over';
-      for (const sector of sectors) {
+      for (const [index,sector] of sectors.entries()) {
         const {lo,hi}=sector,n=Math.max(1,Math.round((hi-lo)*300/turn));
-        const lit=Math.round(n*sector.points.reduce((a,p)=>a+Number(p.days<30),0)/Math.max(1,sector.points.length));
+        const lit=Math.round(n*sectorStats[index].month/Math.max(1,sector.points.length));
         base.strokeStyle=ink;base.globalAlpha=.26;base.beginPath();base.arc(cx,cy,R*1.08,lo-Math.PI/2,hi-Math.PI/2);base.stroke();
         for (let i=0;i<n;i++) {
           const a=lo+(hi-lo)*(i+.5)/n,x=Math.sin(a),y=-Math.cos(a);
@@ -257,15 +305,22 @@ export function StarMap({data,course,selected,hits,arrival,go,pick,refresh}:Prop
       base.font='12px '+color('sans');base.textAlign='center';
       rings.forEach((days,i)=>{
         const y=cy-radius(days)*R;
-        base.globalAlpha=.85;base.fillStyle=color('bg');base.fillRect(cx-19,y-8,38,16);
+        base.globalAlpha=.93;base.fillStyle=color('bg');base.beginPath();base.roundRect(cx-21,y-9,42,18,8);base.fill();
         base.globalAlpha=1;base.fillStyle=color('text-2');base.fillText(['今天','7 天','30 天','半年'][i],cx,y+4);
       });
     }
     let timer=0,frame=0,cached=false;
     const draw=()=>{
-      const ms=reduce?1000:performance.now()-started.current;
+      const now=performance.now();
+      const ms=quiet?1000:now-started.current;
+      const phase=opening?Math.min(1,ms/630):1;
+      const focusPhase=quiet||!recentTransition.current?1:Math.min(1,(now-recentTransition.current)/260);
+      const dim=focused?1-(1-focusPhase)**3:(1-focusPhase)**3;
       const t=Math.min(1,ms/(arrival?700:500)),u=Math.min(1,ms/700);
-      if (!cached) {paint(1-(1-t)**3);cached=!((change && course)||arrival)||t===1;}
+      if (!cached) {
+        paint(1-(1-t)**3,phase,dim);
+        cached=(!((change && course)||arrival)||t===1)&&phase===1&&focusPhase===1;
+      }
       ctx.globalAlpha=1;ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,el.width,el.height);ctx.drawImage(layer,0,0);
       ctx.setTransform(d,0,0,d,0,0);ctx.strokeStyle=ctx.fillStyle=gold;
       marked.forEach(p=>{
@@ -283,13 +338,23 @@ export function StarMap({data,course,selected,hits,arrival,go,pick,refresh}:Prop
     };
     draw();
     return ()=>{clearTimeout(timer);cancelAnimationFrame(frame);};
-  },[size,theme,darkSystem,reduce,points,hits,marked,files,arrival,data,course,layer,sectors,cx,cy,R,xy,lamp,recentCount]);
+  },[size,theme,darkSystem,reduce,diffusion,points,hits,marked,files,arrival,data,course,layer,sectors,cx,cy,R,xy,lamp,recentCount,sectorStats,focused,view]);
   const choose=(s:typeof sectors[number])=>go(course?{view:'topic',course,topic:s.id}:{view:'course',course:s.id});
   const t=data.totals;
   const face=hover?.point;
   const owner=face && data.stars.find(c=>c.topics.some(t=>t.id===face.topic));
   const group=owner?.topics.find(t=>t.id===face?.topic);
-  return <div className="sky" data-panned={view!==initial||undefined} ref={stats}>
+  const highlighted=aimed || (face ? course?face.topic:owner?.id:undefined);
+  const markedSector=sectors.find(s=>s.id===highlighted);
+  const ray=hover && Math.atan2(hover.y-cy,hover.x-cx);
+  const polar=(r:number,angle:number)=>[cx+Math.cos(angle)*r,cy+Math.sin(angle)*r];
+  const arc=markedSector && ['M',...polar(R*1.08,markedSector.lo-Math.PI/2),'A',R*1.08,R*1.08,0,
+    Number(markedSector.hi-markedSector.lo>Math.PI),1,...polar(R*1.08,markedSector.hi-Math.PI/2)].join(' ');
+  // Prefer a free corner when there is room. In narrow or zoomed views fall back to a local tip.
+  const dock=hover && !hits.length && w>1040 && view===initial && (w/2-R*1.08)>356;
+  const tipX=hover?dock?(hover.x>cx?w-264:14):Math.min(Math.max(0,w-250),Math.max(0,hover.x+(hover.x>w-268?-260:16))):0;
+  const tipY=hover?Math.max(dock?104:0,Math.min(h-(dock?214:147),hover.y-50)):0;
+  return <div className="sky" data-filter={focused?'recent':undefined} data-panned={view!==initial||undefined} ref={stats}>
     <div className="sky-stats">
       <div><strong>{count(active?.files??t.files)}</strong>份资料{active?' · '+active.name:''}<small>{count(active?.chunks??t.ftsChunks)} 段可以按字查</small></div>
       <div><strong>{count(t.vectorChunks)}</strong>{active?'段可按意思查（全库）':'段做了向量，按意思查'}<small>{t.vectorPct===100?'全部做完，':''}{t.lastSyncAt?stamp(t.lastSyncAt).slice(-5)+' 同步':'暂无同步记录'}</small></div>
@@ -325,14 +390,24 @@ export function StarMap({data,course,selected,hits,arrival,go,pick,refresh}:Prop
           const mark=aimAt(e.nativeEvent.offsetX,e.nativeEvent.offsetY,e.pointerType==='touch');
           if (mark) { setHover({...mark,inspect:true});return; }
           const x=e.nativeEvent.offsetX-cx,y=e.nativeEvent.offsetY-cy,r=Math.hypot(x,y);
-          if (r<R*.23) {reset();go(home);return;}
+          if (r<R*.23) {showRecent(false);reset();go(home);return;}
           const a=(Math.atan2(x,-y)+turn)%turn,s=sectors.find(s=>a>=s.lo&&a<=s.hi);
           if (s && r<R*1.2) choose(s);
         }}/>
-      {w>0 && sectors.map(s=>{
+      {arc && R>0 && <svg className="sky-guide" width={w} height={h} aria-hidden="true" fill="none" stroke="currentColor">
+        <path d={arc} strokeWidth="2" strokeLinecap="round"/>
+        {hover && ray!=null && <>
+          <path d={['M',...polar(R*.22,ray),'L',...polar(R*1.08,ray)].join(' ')} opacity=".64" strokeDasharray="2 4"/>
+          <circle cx={cx} cy={cy} r={Math.hypot(hover.x-cx,hover.y-cy)} opacity=".24"/>
+          <circle cx={polar(R*1.08,ray)[0]} cy={polar(R*1.08,ray)[1]} r="3" fill="currentColor"/>
+        </>}
+      </svg>}
+      {w>0 && sectors.map((s,i)=>{
         return <button key={s.id} className="sky-label" data-node={s.id}
           data-dim={hits.length>0 && !hits.some(h=>h.course===s.course)||undefined}
-          title={s.name} onClick={()=>choose(s)}><b>{s.name}</b><small>{count(s.points.length)} 份</small></button>;
+          title={s.name} data-highlighted={s.id===highlighted||undefined}
+          onPointerEnter={()=>aimSector(s.id)} onPointerLeave={()=>aimSector('')} onFocus={()=>aimSector(s.id)} onBlur={()=>aimSector('')}
+          onClick={()=>choose(s)}><b>{s.name}</b><small>{count(focused?sectorStats[i].recent:s.points.length)} 份</small></button>;
       })}
       {pinned>=0 && <div key={selected!.id} className="pinned-star" aria-hidden="true"
         style={{left:cx+xy[2*pinned]*R,top:cy+xy[2*pinned+1]*R}}><i/></div>}
@@ -342,9 +417,11 @@ export function StarMap({data,course,selected,hits,arrival,go,pick,refresh}:Prop
           style={{left:hover.x,top:hover.y}} data-recent={face.recent||undefined}>
           <i/><b/>
         </div>
+        {dock && ready && <svg className="sky-guide sky-connector" width={w} height={h} aria-hidden fill="none" stroke="currentColor">
+          <path d={['M',hover.x,hover.y,'C',hover.x+(hover.x>cx?90:-90),hover.y,hover.x>cx?tipX-52:tipX+302,tipY+52,hover.x>cx?tipX:tipX+250,tipY+52].join(' ')} opacity=".6"/>
+        </svg>}
         {ready && <div className="sky-tip" role="tooltip" style={{
-          left:Math.min(Math.max(0,w-250),Math.max(0,hover.x+(hover.x>w-268?-260:16))),
-          top:Math.max(0,Math.min(h-147,hover.y-66))
+          left:tipX,top:tipY
         }}>
           <b>{tip?.name || (missing?'当前资料暂不可读':face.recent?'近 7 天有改动':'资料')}</b>
           {owner && group && <small>{owner.name} · {group.name}</small>}
@@ -355,8 +432,13 @@ export function StarMap({data,course,selected,hits,arrival,go,pick,refresh}:Prop
       <div ref={found} className="sky-found">{labels.map(({node:n,p})=><button key={n.id} data-hit={n.id} data-used={p.hit.used||undefined} title={n.name} onClick={()=>pick(n)}>{n.name}</button>)}</div>
     </div>
     <div className="sky-foot"><div>{hits.length>0 && <b>查到 {count(hits.length)} 份</b>}<small>每点一份资料，越大分段越多，越靠近中心改动越新。</small>
-        <small className="sky-key"><i aria-hidden/>近 7 天改动 {count(recentCount)} 份{hits.length>0 && <span> · 金线为{arrival?'新收录':'查到的资料'}</span>}</small></div>
-      <div>{course || view!==initial || hits.length ? <button className="glass" onClick={()=>{reset();go(home);}}>全部资料</button>:'点文件看详情，点分区展开'}<small>滚轮缩放，拖动平移 · 外圈亮刻度是近 30 天改动占比</small></div>
+        {recentCount>0&&!selected&&!hits.length?
+          <button className="sky-key sky-recent" aria-pressed={focused} title="筛选星图与分区计数" onClick={()=>showRecent(old=>!old)}>
+            <i aria-hidden/>近 7 天改动 {count(recentCount)} 份<span>{focused?'恢复全部':'只看近期'}</span>
+          </button>:
+          <small className="sky-key"><i aria-hidden/>近 7 天改动 {count(recentCount)} 份{hits.length>0 && <span> · 金线为{arrival?'新收录':'查到的资料'}</span>}</small>}
+        </div>
+      <div>{course || view!==initial || hits.length ? <button className="glass" data-reset-map onClick={()=>{showRecent(false);reset();go(home);}}>全部资料</button>:'点文件看详情，点分区展开'}<small>滚轮缩放，拖动平移 · 外圈亮刻度是近 30 天改动占比</small></div>
     </div>
   </div>;
 }

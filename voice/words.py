@@ -131,6 +131,15 @@ _PANEL_LABEL = re.compile(
 )
 
 
+# 只根据同一句里的课程线索补齐数据库术语，不加入唤醒和提示。文件名和原话不猜。
+_DB_TOPIC = re.compile(r"CSCI\s*207|数据库|事务|脏读|串行化|两阶段锁|级联回滚|隔离级别|并发控制|不可重复读|(?<![a-z])SQL(?![a-z])", re.I)
+_DB_PAIR = re.compile(r"事物\s*(?:[Tt]?\d|[一二三四五六七八九十甲乙丙])|脏毒|级联|回滚|提交顺序|调度序列")
+_LITERAL = re.compile(
+    r"""[.\\/《》「」‘’“”"'`]|文件|命名|名字|姓名|原文|原样|照抄|写下|转发|消息|复制|发给|联系"""
+    r"|新建|创建|切换|删除|修改|撤回|运行|打开|关闭|调出|播放|发送|保存|查找|搜索|下载|上传|支付|转账|购买"
+)
+
+
 class Vocabulary:
     def __init__(self, prompt=(), fix=(), keep=()):
         self.prompt = clipped_prompt(prompt)
@@ -140,10 +149,8 @@ class Vocabulary:
         self.keep = PROTECTED.union(keep)
         # 一句里出现明确的数据库概念也算数据库语境，首问可能还没报课号。
         self.database = "事务" in self.known
-        self.db_words = {}
-        for word in ("级联", "事务", "脏读"):
-            if self.database or "级联回滚" in self.known:
-                self.db_words[tuple(map(syllable, word))] = word
+        self.db_course = self.database or "级联回滚" in self.known
+        self.db_words = {tuple(map(syllable, w)): w for w in ("级联", "事务", "脏读", "可恢复")} if self.known else {}
         for word in fix:
             if not re.fullmatch("[一-龥]{2,6}", word) or word in {"时移", "事物"}:
                 continue
@@ -155,7 +162,9 @@ class Vocabulary:
     def repair(self, text):
         if sys.platform != "darwin":
             return text
-        db = self.database or re.search(r"CSCI\s*207|数据库|可恢复|事务|脏读|串行化|两阶段锁", text, re.I)
+        literal = _LITERAL.search(text)
+        db = not literal and (self.database or _DB_TOPIC.search(text)
+                              or ("可恢复" in text and (self.db_course or _DB_PAIR.search(text))))
 
         # 同一行列举两块面板时，有明确的对照。正文里的“软件学习版”等不算。
         panels = {part.strip()[:2] for part in re.split(r"[、,，;；]", text)
@@ -172,14 +181,19 @@ class Vocabulary:
             while i < len(src):
                 for n in range(min(6, len(src) - i), 1, -1):
                     key = sounds[i:i+n]
-                    word = self.index.get(key) or (self.db_words.get(key) if db else None)
+                    word = self.index.get(key, self.db_words.get(key) if db else None)
                     if not word:
                         continue
                     old = src[i:i+n]
                     if old != word:
                         if i not in starts or i+n not in ends:
                             continue
-                        if not (db and old == "事物" and word == "事务"):
+                        if word == "事务" and old == "事物":
+                            if not db or (old in self.keep and not self.db_course):
+                                continue
+                            if re.search(r"(?:一件|许多|一切|各种|新鲜|所有|美好|身边的|可恢复的)$", src[:i]):
+                                continue
+                        else:
                             # macOS 把“剪报”视为完整词，只在单独喊功能名或听简报时放行。
                             briefing = old == "剪报" and word == "简报" and re.fullmatch(
                                 r"(?:听听?|播报|播放|念一下)?(?:今天的?)?剪报", src)

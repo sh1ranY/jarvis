@@ -10,7 +10,7 @@ export function Hush({ quiet, speaking, onToggle, flat }: { flat?: boolean; quie
           <path d="M13 7.5a3.5 3.5 0 010 5M15 5.5a6.4 6.4 0 010 9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
         )}
       </svg>
-      {quiet ? '已闭嘴，点一下恢复说话' : '闭嘴'}
+      {quiet ? <span>已闭嘴<span className="hush-help">，点一下恢复说话</span></span> : '闭嘴'}
     </button>
   );
 }

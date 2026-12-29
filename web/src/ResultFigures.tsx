@@ -1,3 +1,5 @@
+import type {ReactNode} from 'react';
+import {figures,value} from './numberLink';
 import type { ChatDigest, MessagesCard } from './types';
 import { completeCounts } from './resultMotion';
 
@@ -93,4 +95,47 @@ export function ActionReceipt({state}:{state?:'verified'|'unverified'}) {
     <circle cx="10" cy="10" r="8.2" opacity=".6"/>
     {state==='verified'?<path pathLength="1" d="m6 10 2.7 2.8L14 7"/>:<path d="M10 6v4m0 3.2v.2"/>}
   </svg>;
+}
+
+// A link needs an exact number with its unit in this turn's completed answer.
+// Do not infer counts from a subset of conversations or a previous reply.
+const chineseAmounts=[/(\d+(?:[,，]\d{3})*)\s*(?:个)?人(?=联系|[，。、\s]|找|给|发|$)/g,/(\d+(?:[,，]\d{3})*)\s*(?:个)?群(?:聊)?/g,/(\d+(?:[,，]\d{3})*)\s*(?:条|封)(?:消息|记录|微信|通知|邮件|信息)/g];
+const amounts=[
+  ...chineseAmounts,
+  /\b(\d+(?:,\d{3})*)\s+contacts?\b/gi,
+  /\b(\d+(?:,\d{3})*)\s+groups?\b/gi,
+  /\b(\d+(?:,\d{3})*)\s+(?:notifications and emails|messages|records)\b/gi,
+];
+const labels=['只看个人','只看群聊','显示全部会话'];
+export function linkedText(text:string,c:MessagesCard):ReactNode{
+  if(!completeCounts(c)||!c.total||!c.chats?.some(x=>x.kind==='group')||!c.chats.some(x=>x.kind==='person'&&!x.helper))return text;
+  const totals=[c.people,c.groups,c.total];
+  const links: {start:number;i:number;phrase:string;number:string}[]=[];
+  for(const [index,pattern] of amounts.entries()){
+    const i=index%totals.length;
+    const matches=[...text.matchAll(pattern)].filter(m=>value(m[1])===totals[i] &&
+      !/[\d.%－+\-]/.test(text[m.index!-1]||'') && !/\d[,，]$/.test(text.slice(0,m.index)));
+    if(matches.length!==1)continue;
+    const m=matches[0];
+    links.push({start:m.index!,i,phrase:m[0],number:m[1]});
+  }
+  if(!links.length || new Set(links.map(link=>link.i)).size!==links.length)return text;
+  const result:ReactNode[]=[];
+  let at=0;
+  for(const {start,i,phrase,number} of links.sort((a,b)=>a.start-b.start)){
+    const select=()=>{
+      const targets=figures();
+      const button=targets[i]?.closest('button');
+      if(!button || targets.length!==3 || targets.some((el,j)=>value(el.textContent||'')!==totals[j]))return;
+      if(button.getAttribute('aria-pressed')!=='true')button.click();
+      button.scrollIntoView({block:'nearest'});
+    };
+    result.push(text.slice(at,start),
+      <button type="button" key={i} className="amount-in-reply" onClick={select}
+        data-tally={i} aria-label={phrase+' · '+labels[i]} title={labels[i]}>
+        <span>{number}</span>{phrase.slice(number.length)}
+      </button>);
+    at=start+phrase.length;
+  }
+  return [...result,text.slice(at)];
 }

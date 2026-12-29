@@ -14,7 +14,7 @@ const signals: Record<Shape, RegExp> = {
   deadlines: /什么时候|哪天|考试|几天|多久|要[交考]|要做|安排|倒计时|截止|待办|接下来|日程|提醒|deadline|ddl/i,
   study: /学[习得]|做题|刷题|复习|做了.?题|题库|练习|正确率|薄弱|弱项|哪[门科]|错题|要补|先补/,
   attention: /注意力|精力|时间.*(?:花|哪|用)|最近.*忙|这(?:周|几天|两周|段时间).*(?:干|做|忙)/,
-  task: /任务|进度|进展|做完|派给|交给|让.{0,6}(帮|去)|codex|claude|antigravity/i,
+  task: /任务|手头的活|进度|进展|做完|派给|交给|让.{0,6}(帮|去)|codex|claude|antigravity/i,
   board: /数据[板版]|面板|看板|资料库|数据分析|仪表|总览|dashboard|星图|可视化|向量|收录|同步|索引/i,
 };
 
@@ -109,6 +109,7 @@ export class ResultFlow {
     return true;
   }
   request(type:string) { this.manual.add(type); }
+  requested(type:string) { return this.manual.has(type); }
   close(type:string) {
     this.manual.delete(type);
     if (this.turn) this.closed.add(type);

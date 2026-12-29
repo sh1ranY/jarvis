@@ -1,4 +1,6 @@
+import {ConversationTrace,DailyTrace} from './ActivityTrace';
 import {useLayoutEffect,useRef,useState} from 'react';
+import { Sign } from './Response';
 import { useResultMotion } from './useResultMotion';
 import { useMedia } from './atlas';
 import { Directions, messageScope, SourceMark, Tallies, type ChatFilter } from './ResultFigures';
@@ -80,10 +82,10 @@ export function Followups({ items, empty }: { items: Followup[]; empty?: string 
   );
 }
 
-function ChatRow({ c, all }: { c: ChatDigest; all: boolean }) {
+function ChatRow({ c, all, selected, hover }: { c: ChatDigest; all: boolean; selected:boolean; hover:(active:boolean)=>void }) {
   const last = c.items[c.items.length - 1];
   return (
-    <li className="chat" data-kind={c.kind}>
+    <li className="chat" data-kind={c.kind} data-picked={selected||undefined} onPointerEnter={()=>hover(true)} onPointerLeave={()=>hover(false)}>
       <div className="chat-head">
         <b>{c.name}</b>
         <span className="chat-n">{c.n}</span>
@@ -101,6 +103,8 @@ function ChatRow({ c, all }: { c: ChatDigest; all: boolean }) {
 
 export function Messages({ card, limit = 40 }: { card: Omit<MessagesCard, 'type'>; limit?: number }) {
   const narrow=useMedia('(width < 840px)');
+  const [point,track]=useState<number>();
+  const [row,highlight]=useState<number>();
   const [selected,setSelected] = useState<{filter:ChatFilter; key:string; more:boolean}>();
   const key=[card.scope,card.label,card.title].join('/');
   const view=selected?.key===key ? selected.filter : 'all';
@@ -113,16 +117,20 @@ export function Messages({ card, limit = 40 }: { card: Omit<MessagesCard, 'type'
   const first=Math.min(rows,narrow ? 2 : 4);
   const visible=expanded ? rows : first;
   const extra=Math.max(0,known-rows);
+  const items=list.slice(0,visible).map((_,i)=>i);
+  // Keep the list in place while scrubbing. A point outside the first four
+  // temporarily takes the last row. No auto-scroll against the user's gesture.
+  if(point!=null&&point>=visible&&point<rows&&visible>0)items[visible-1]=point;
   return (
     <>
-      <Tallies card={card} main={main} view={view} onChange={filter=>setSelected({key,filter,more:false})}/>
+      <Tallies card={card} main={main} view={view} onChange={filter=>{track(undefined);highlight(undefined);setSelected({key,filter,more:false})}}/>
+      <ConversationTrace key={key+view} list={list} limit={limit} row={row} track={track}/>
       <Directions card={card}/>
       <div className="message-detail">
         {view==='all' && card.followups && card.followups.length > 0 && <Followups items={card.followups} />}
         <ul className="chats">
-          {list.slice(0, visible).map((c,i) => (
-            <ChatRow key={c.source+':'+c.name+':'+i} c={c} all={main.length <= 2} />
-          ))}
+          {items.map(i => <ChatRow key={i} c={list[i]} all={main.length<=2} selected={i===(row??point)}
+            hover={on=>highlight(on?i:undefined)}/>)}
         </ul>
         {rows>first && <button className="more-chats" type="button" aria-expanded={expanded}
           onClick={()=>setSelected({key,filter:view,more:!expanded})}>
@@ -310,8 +318,7 @@ export function Deadlines({ card }: { card: Omit<DeadlinesCard, 'type'> }) {
 
 export function Attention({ card }: { card: Omit<AttentionCard, 'type'> }) {
   const max = Math.max(1, ...card.byProject.map((p) => p.n));
-  const dayMax = Math.max(1, ...card.days.map((d) => d.n));
-  const isCourse = (p: string) => /^(COMP|ELEC)\d+/.test(p);
+  const isCourse = (p: string) => Object.hasOwn(COURSE_NAME,p) || /^(COMP|ELEC)\d+/.test(p);
   const courseN = card.byProject.filter((p) => isCourse(p.project)).reduce((a, p) => a + p.n, 0);
   const share = card.total ? Math.round((courseN / card.total) * 100) : 0;
   return (
@@ -330,16 +337,7 @@ export function Attention({ card }: { card: Omit<AttentionCard, 'type'> }) {
           </div>
         ))}
       </div>
-      <div className="days" role="img" aria-label="每天的对话条数">
-        {card.days.map((d) => (
-          <i key={d.date} style={{ height: `${Math.max(4, (d.n / dayMax) * 100)}%` }} title={`${md(d.date)}：${d.n} 条`} />
-        ))}
-      </div>
-      <div className="days-axis dim">
-        <span>{md(card.days[0]?.date)}</span>
-        <span>每天条数</span>
-        <span>{md(card.days[card.days.length - 1]?.date)}</span>
-      </div>
+      <DailyTrace days={card.days} md={md}/>
       <p className="dim small">{card.note ? `${card.note}。` : ''}有颜色的是课程。</p>
     </>
   );
@@ -391,6 +389,7 @@ export function CardView({ card, onClose, openWiki }: { openWiki:(page:string)=>
   return (
     <section ref={surface} className="card" data-type={card.type}>
       <header>
+        <Sign kind={card.type}/>
         <h3>{card.title || OTHER_TITLE[card.type] || '提示'}</h3>
         <span className="dim">{meta}</span>
         <button className="icon-btn" onClick={onClose} aria-label="收起这张卡片">

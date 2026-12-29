@@ -69,14 +69,14 @@ export function Settings({
   useEffect(() => setSelected(currentVoice), [currentVoice]);
 
   useEffect(() => {
-    fetch('/api/voices')
+    if (!window.jarvisSample) fetch('/api/voices')
       .then((r) => r.json())
       .then((d) => {
         setVoices(d.voices || []);
         if (d.current) setSelected(d.current);
       })
       .catch(() => {});
-    fetch('/api/rt/metrics')
+    if (!window.jarvisSample) fetch('/api/rt/metrics')
       .then((r) => r.json())
       .then((d) => setMetrics({ median: d.medianSpeechEndToFirstAudioMs ?? null, recent: (d.recent || []).filter((m: TurnMetrics) => m.source === 'voice').slice(-5).reverse() }))
       .catch(() => {});
@@ -138,7 +138,7 @@ export function Settings({
           </button>
         </header>
 
-        <section>
+        {!window.jarvisSample && <section>
           <h4>声音</h4>
           <p className="hint">点左边试听，点名字选用。选完下一句话就换。</p>
           {groups.map((g) => (
@@ -170,14 +170,22 @@ export function Settings({
             </div>
           ))}
           {!voices.length && <p className="hint">本地语音模型没在运行，现在用的是系统自带声音。</p>}
-        </section>
+        </section>}
 
+        <section>
+          <h4>回答的声音</h4>
+          {window.jarvisSample && <p className="hint">仅预览本机设置。网页不会录音或播放合成语音。</p>}
+          <Seg value={settings.speechMode ?? 'natural'} options={[['balanced','原声提速'],['natural','整句原声'],['instant','系统快读']]} onChange={v=>update({speechMode:v})}/>
+          <p className="hint">{settings.speechMode==='instant'? '用 Mac 自带的中文声音，整句准备好再播。' : settings.speechMode==='balanced'
+            ? '沿用所选音色，按合成速度决定何时开口。电脑忙时可能停顿，可切到整句原声。'
+            : '沿用所选音色。常用短句提前备好，其余回答按完整句子播放。'}</p>
+        </section>
         <section>
           <h4>本机什么时候接话</h4>
           <Seg value={settings.addressMode ?? 'auto'} options={[['auto','自然对话'],['called','每句先点名']]} onChange={selectAddress} />
           <p className="hint">{settings.addressMode==='called'
             ? '身边有人时，把称呼和要求放在同一句，例如“贾维斯，明天几点上课”。没点名的追问也会放过。主动消息不朗读。麦克风仍会听，不能识别说话人身份。'
-            : '独处时可以自然追问。听出你转向旁人后会停止播报，等你叫回。切换模式会暂停本机语音。'}</p>
+            : '本机可直接说“打开数据板”。判断你转向旁人时会停声，叫名字即可回来。多人同处时建议每句点名。'}</p>
           {addressStatus && <p className="hint" role="status">{addressStatus}</p>}
         </section>
 
@@ -221,7 +229,7 @@ export function Settings({
           <p className="hint">待机时要先叫一声“贾维斯”，或者点一下光球。</p>
         </section>
 
-        <Devices />
+        {!window.jarvisSample && <Devices />}
 
         <section>
           <h4>外观</h4>
@@ -234,15 +242,15 @@ export function Settings({
           }} />
         </section>
 
-        <section>
+        {!window.jarvisSample && <section>
           <h4>反应速度</h4>
           <div className="brain" data-direct={brain?.direct ? '1' : undefined}>
-            <b>{brain?.direct ? '直连快模型' : '会员通道（慢）'}</b>
+            <b>{brain?.direct ? '直连快模型' : '本机与会员通道'}</b>
             <span>{brain?.model || '—'}</span>
           </div>
           {!brain?.direct && (
             <p className="hint">
-              现在每句话要先等会员命令行约 3 秒才出第一句，所以先说一句过渡语垫着。在终端登录 Anthropic Console 后会自动切到直连，不用重启。
+              常用指令由本机处理。需要问模型时，等待时间也包括模型生成和语音合成。
             </p>
           )}
           {metrics.recent.length > 0 && (
@@ -254,7 +262,7 @@ export function Settings({
                     <th>最近几句</th>
                     <th>判断说完</th>
                     <th>想出第一句</th>
-                    <th>说完到出声</th>
+                    <th>正文音频到达</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -264,8 +272,8 @@ export function Settings({
                       <td>{sec(m.speechEndToCommitMs)}</td>
                       <td>{sec(m.commitToFirstSentenceMs)}</td>
                       <td>
-                        {sec(m.speechEndToFirstAudioMs)}
-                        {m.heldPhrase ? <small> 过渡语</small> : null}
+                        {sec(m.speechEndToContentPacketMs ?? (!m.heldPhrase?m.speechEndToFirstAudioMs:null))}
+                        {m.preparedLine && <small> 整句</small>}
                       </td>
                     </tr>
                   ))}
@@ -273,7 +281,7 @@ export function Settings({
               </table>
             </details>
           )}
-        </section>
+        </section>}
       </aside>
       {notice}
     </dialog>

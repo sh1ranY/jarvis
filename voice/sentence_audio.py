@@ -40,8 +40,9 @@ def paragraphs(text, budget=FIRST_BUDGET):
 
 class Sentences:
     """Coalesce a turn until its end, a natural paragraph break or an input stall."""
-    def __init__(self, emit):
+    def __init__(self, emit, first_ready=None):
         self._send = emit
+        self.first_ready = first_ready
         self.last_body = None
         self.pending = None
         self.timer = None
@@ -73,6 +74,11 @@ class Sentences:
             self.flush()
             self.emit((turn, text, filler))
             return
+        # Do not re-synthesize a complete response already available in this voice.
+        # Never stop at a comma merely because an additional token is late.
+        if self.first_ready and not self.pending and FINISHED.search(text) and self.first_ready(text):
+            self.emit((turn,text,False))
+            return
         if self.pending:
             before = self.pending[1]
             self.clear()
@@ -91,7 +97,8 @@ class Sentences:
             # turn_end flushes synchronously. This timer only handles a late
             # continuation or a gateway that has not yet delivered its marker.
             self.pending = unit
-            self.timer = asyncio.get_running_loop().call_later(2.5 if weak else 1.0, self.flush)
+            delay = 2.5 if weak else 1.
+            self.timer = asyncio.get_running_loop().call_later(delay, self.flush)
         else:
             self.emit(unit)
 
@@ -156,3 +163,83 @@ async def render_sentence(stream):
     if not audio or len(audio) % 2:
         raise ValueError('invalid PCM16 response')
     return shorten_internal_silence(bytes(audio))
+
+
+def duration_bound(text):
+    # Numbers and short Latin acronyms often expand to more spoken syllables.
+    body=re.sub(r'\s','',text)
+    units=len(body)+sum(ch.isascii() and ch.isalnum() for ch in body)*.12
+    # Leave room for a slow short phrase. In a longer paragraph fixed
+    # breathing pauses take up a smaller fraction of the total duration.
+    return max(2300, min(units*310+480, units*210+2600))
+
+class Playout:
+    """Estimate how much continuous speech we must have before playback.
+    Duration is a conservative local estimate, not a guarantee. Stay in whole
+    mode on a slow synthesizer. There is no time stretching and no word splice.
+    """
+
+    def __init__(self,text,continuing=False):
+        # Synthesis is serial. Leave a little more audio ahead of the playhead
+        # for a following paragraph that is already waiting in the same queue.
+        self.estimate=duration_bound(text)+(2600 if continuing else 0)
+        self.raw=bytearray()
+        self.total=0
+        self.first=None
+        self.playing=False
+        self.next_check=0
+
+    def push(self,chunk,ms):
+        if not chunk:return
+        self.total+=len(chunk)
+        if self.total>MAX_PCM_BYTES:raise ValueError('TTS sentence exceeded audio limit')
+        self.raw.extend(chunk)
+        if self.first is None:self.first=(ms,self.total)
+        produced=self.total/48
+        if produced<self.next_check:return
+        if not self.playing:
+            elapsed=ms-self.first[0]
+            observed=max(1.,elapsed/max(1,(self.total-self.first[1])/48))
+            # Reserve 1.1 s for packet delays and 31% of the upper
+            # duration estimate for a sustained slowdown in the second half.
+            # The measured shortfall against real time is additive. A fast
+            # opening burst must not lower this floor.
+            if produced<1100 or observed>1.50:return
+            reserve=1100+self.estimate*.31+max(0,self.estimate-produced)*(observed-1)
+            if produced<reserve:return
+        self.next_check=produced+145
+        # A flush must end on active PCM. Retain one frame of context so an
+        # interior quiet plateau gives the exact same output as whole rendering.
+        n=len(self.raw)//480
+        if n<2:return
+        x=np.frombuffer(self.raw,'<i2',count=n*240).reshape(n,240)
+        voiced=np.flatnonzero((x.max(axis=1)>300)|(x.min(axis=1)<-300))
+        if not voiced.size:return
+        end=int(voiced[-1])*480
+        if not end:return
+        packet=shorten_internal_silence(bytes(self.raw[:end+480]))[:-480]
+        if not self.playing and len(packet)/48<reserve:return
+        self.playing=True
+        self.raw=self.raw[end:]
+        return packet
+    def finish(self):
+        if not self.total or self.total%2:raise ValueError('invalid PCM16 response')
+        return shorten_internal_silence(bytes(self.raw))
+
+
+async def play_voice(stream, text, publish, clock, start, *, continuing=False):
+    """Use full rendering for an empty hint. Return only the duration actually delivered."""
+    if not text:
+        data=await render_sentence(stream)
+        return len(data)/48000 if await publish(data) else 0.
+    queue=Playout(text,continuing)
+    sent=0
+    async with aclosing(stream) as parts:
+        async for block in parts:
+            packet=queue.push(block,(clock()-start)*1000)
+            if packet:
+                if not await publish(packet):return 0.
+                sent+=len(packet)
+    tail=queue.finish()
+    if tail and not await publish(tail):return 0.
+    return (sent+len(tail))/48000

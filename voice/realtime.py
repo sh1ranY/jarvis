@@ -24,9 +24,12 @@ class WebSocket(Protocol):
 from audio_engine import WakeWordDetector, normalize_stem_transcript
 from endpoint_policy import SOFT_MS, commit_silence_ms, stable_pause
 from words import Vocabulary
+from focus import Preview, settle, terms, topic, reviewable, framed
+from quick_voice import VoiceLines
+from output_guard import occupied
 from mic_users import recording_apps
 from output_guard import OutputGuard
-from sentence_audio import Sentences, render_sentence, edge_quiet_ms, paragraph_pause_ms
+from sentence_audio import Sentences, play_voice, edge_quiet_ms, paragraph_pause_ms
 from local_asr import safe_repair
 
 FRAME = 512            # 32ms @ 16kHz
@@ -116,6 +119,7 @@ class RTSession:
         self._soft_token = 0
         self._pause = None
         self._utt = ""
+        self.preview = Preview()
         self._level_n = 0
         self._last_voice = time.monotonic()
         self._speech_end = 0.0      # 最后一帧人声的时刻
@@ -155,7 +159,7 @@ class RTSession:
         self._scopes: Dict[str,str] = {}
         self._synth_turn = None
         self._render_task = None
-        self._sentences = Sentences(self._q.put_nowait)
+        self._sentences = Sentences(self._q.put_nowait, first_ready=self._ready_line)
         self._output_guard = OutputGuard(lambda: recording_apps(), self._other_input,
             active=lambda turn: not self._closed and (self._synth_turn == turn or self._frozen_at > 0 or self._play_until > time.monotonic()))
         self._metric_origin = 0.
@@ -188,6 +192,7 @@ class RTSession:
         self._held = None
         if state == "standby":
             self._acoustic_wake = False
+            self.preview.invited_until = 0.
         if state == "standby" and reason == "manual":
             # A pending render may have no audible turn yet. It must never wake
             # the player again after a manual change to standby.
@@ -196,6 +201,7 @@ class RTSession:
                 await self.cancel(self._synth_turn or self._next_turn or self._turn, reason="standby")
             self._reset_utt()
             self._cut_quiet = None
+            self.preview.library_until=0.
             self._pending = None
         if state == self.state:
             return
@@ -207,6 +213,7 @@ class RTSession:
         await self.hub.to_brain(msg)
 
     def _reset_utt(self) -> None:
+        self.preview.clear()
         if self._watch:
             self._watch.cancel()
             self._watch = None
@@ -297,6 +304,7 @@ class RTSession:
                     self._soft_token += 1
                     self._pause = None
                     self._utt = uuid.uuid4().hex[:10]
+                    self.preview.start(time.monotonic())
                     if self._acoustic_wake:
                         self._woke_utt = self._utt
                         self._acoustic_wake = False
@@ -338,6 +346,8 @@ class RTSession:
             self._preroll.clear()
             asyncio.create_task(self._soft_pass(self._soft_token, force=True))
             return
+        if is_speech:
+            self.preview.consider(self, recording_apps)
         if self._unsure and len(self._chunks) >= self._peek_at:
             self._peek_at += PEEK_FRAMES * (1 if len(self._chunks) < 100 else 4)
             asyncio.create_task(self._peek(self._utt, list(self._chunks)))
@@ -358,13 +368,20 @@ class RTSession:
                 self._soft = None
                 self._soft_started = False
                 self._soft_token += 1
-                if had_soft and self.state != "standby":
+                if had_soft and (self.state != "standby" or self.preview.direct):
                     await self.hub.to_brain({"t": "resume", "session": self.sid, "utt": self._utt})
             self._silence = 0
         else:
             self._silence += 1
             sil_ms = self._silence * FRAME_MS
-            if sil_ms >= SOFT_MS and not self._soft_started:
+            soft_ms = SOFT_MS
+            if self.preview.enabled and not self._unsure:
+                # This launches inference only. Silence still has to satisfy the
+                # end-of-turn policy, and a resumed phrase cancels this snapshot.
+                reading = self.preview.current in ("board","today","study","deadlines","attention")
+                named = self._woke_utt == self._utt or self.preview.invited
+                soft_ms = 64 if reading or named else 160
+            if sil_ms >= soft_ms and not self._soft_started:
                 self._soft_started = True
                 asyncio.create_task(self._soft_pass(self._soft_token))
             if self._soft is not None and sil_ms >= self._soft["commitMs"]:
@@ -406,6 +423,10 @@ class RTSession:
         self._oww_rem = buf[n * OWW_FRAME :].copy()
 
     async def wake(self, source: str, named: bool = False, *, exact_name: bool = False) -> None:
+        if source == "wake_phrase" and exact_name and named:
+            # Timing hint for ONE follow-up after an exact name spoken alone.
+            # Does not enter the attention decision and carries no audio or text.
+            self.preview.invited_until = time.monotonic() + 2.0
         if source == "summon":
             self._cut_quiet = None
         if source == "wake_word":
@@ -431,7 +452,7 @@ class RTSession:
 
     def _repair(self, text: str) -> str:
         vocab = getattr(self.hub.asr, "words", None)
-        return safe_repair(text, vocab)
+        return terms(safe_repair(text, vocab))
 
     def _match(self, text):
         cfg = self.hub.get_config()
@@ -466,10 +487,16 @@ class RTSession:
         """
         prefix = re.sub(r"[\s，。！？,.!?、…]+", "", text).lower()
         gap = .72 if len(prefix) <= 2 or prefix.startswith(("喂", "哈喽", "hello")) else .56
+        # Keep a dropped introductory clause in *this* utterance a little longer.
+        # Otherwise “他说，打开数据板” can re-enter standby as “打开数据板”.
+        if self.state == "standby" and (self.preview.direct or self.preview.returning):
+            gap = max(gap, 1.28)
         delay = self._speech_end + gap - time.monotonic()
         if not force and delay > 0 and not self._closed:
             await asyncio.sleep(delay)
         if token == self._soft_token and not self._closed:
+            if self.state == "standby" and self.preview.direct and prefix:
+                self.preview.hold(self._speech_end)
             await self._ignore(text if disclose else "")
 
     async def _recognize_pause(self, token: int, force: bool) -> None:
@@ -482,17 +509,26 @@ class RTSession:
             if token == self._soft_token:
                 await self._ignore()
             return
+        if self.preview.enabled and not force and self.hub.asr_pref=="adaptive":
+            samples = framed(samples, self._silence, self.preview.invited)
         t0 = time.perf_counter()
         utt, at = self._utt, self._speech_end
         standby = self.state == "standby"
 
-        uncertain = False
+        uncertain = verified = False
+        prior = check = None
         async def recognize(engine: str) -> str:
-            nonlocal uncertain
+            nonlocal uncertain, verified, prior
+            library = not standby and time.monotonic() < self.preview.library_until
+            reuse = (prior, check, library) if (prior or library) and self.preview.enabled and engine == "adaptive" else ()
             res = await self.hub.recognize_once(samples,
-                str(cfg.get("assistantName", "贾维斯")), str(cfg.get("wakePhrase", "hey jarvis")), engine, None, True)
+                str(cfg.get("assistantName", "贾维斯")), str(cfg.get("wakePhrase", "hey jarvis")), engine, None, True, *reuse)
             uncertain = bool(getattr(res, "uncertain", False))
-            return (res.text or "").strip()
+            verified = bool(getattr(res, "corroborated", False))
+            value = (res.text or "").strip()
+            if engine == "sensevoice":
+                prior = value
+            return value
 
         recovered_name = False
         quick = standby or self._unsure
@@ -501,6 +537,11 @@ class RTSession:
                 async with self.hub.quick_asr:
                     if token != self._soft_token or self._closed:
                         return
+                    if (self.preview.current and self.preview.enabled and not self._unsure
+                            and self.hub.asr_pref == "adaptive"):
+                        launch = getattr(getattr(self.hub,"asr",None),"parallel_check",None)
+                        if launch:
+                            check = launch(samples)
                     text = await recognize("sensevoice")
                     # 只复核很短的近音独立称呼，不扩大唤醒别名，不从句中截取。
                     # 只补静音，要求两次均听到原名。不能凭复核本身授权后续请求。
@@ -532,15 +573,53 @@ class RTSession:
             token = self._soft_token = self._soft_token + 1
             self._soft_started = True
         if not text:
-            if self._unsure:
+            if self._unsure or (standby and (self.preview.direct or self.preview.returning)):
                 await self._drop_fragment(token, "", force)
             else:
                 await self._ignore()
             return
         matched, named, only_name = self._match(text)
-        if standby and not named:
-            self._reset_utt()
-            return
+        # A side conversation disables implicit commands and visual previews.
+        # Preserve the *whole* utterance across a comma and only accept an
+        # explicit, independently repeated call. Do not wake on a near name.
+        if standby and self.preview.returning and not named and not force:
+            if (cfg.get("wakeEnabled",True) and not matched and self.hub.asr_pref=="adaptive"
+                    and cfg.get("assistantName","贾维斯")=="贾维斯" and reviewable(text)):
+                busy = occupied('native',await asyncio.to_thread(recording_apps))
+                if token != self._soft_token or self._closed or not self.preview.returning:
+                    return
+                if busy:
+                    await self._ignore()
+                    return
+                async with asyncio.timeout(ASR_GRACE_SEC):
+                    called = await self.hub.recognize_once(samples, "贾维斯", str(cfg.get("wakePhrase","hey jarvis")),
+                                                          "adaptive",None,True,text,None,False,True)
+                if token != self._soft_token or self._closed or not self.preview.returning:
+                    return
+                if called.engine=="adaptive-recall" and not called.uncertain and called.corroborated:
+                    text = called.text
+                    matched, named, only_name = self._match(text)
+                    quick, verified, uncertain = False, True, False
+            if not named:
+                await self._drop_fragment(token,text,force)
+                return
+        direct = standby and not named
+        if direct:
+            # Do not wake, surface transcripts, or consult a language model yet.
+            if (not self.preview.direct or self.preview.is_tail or not cfg.get("wakeEnabled", True) or self._sealed
+                    or self.hub.asr_pref != "adaptive" or matched or not (topic(text,standby=True,final=True) or
+                    cfg.get("assistantName","贾维斯")=="贾维斯" and reviewable(text))):
+                if self.preview.direct:
+                    await self._drop_fragment(token,text,force)
+                else:
+                    self._reset_utt()
+                return
+            before = await asyncio.to_thread(recording_apps)
+            if token != self._soft_token or self._closed:
+                return
+            if occupied('native',before):
+                await self._ignore()
+                return
         if not only_name:
             text = self._repair(text)
         if self._unsure:
@@ -579,7 +658,7 @@ class RTSession:
             exact = compact(text)
             await self.wake("wake_phrase", named, exact_name=not recovered_name and len(exact)>=2 and exact in accepted)
             return
-        if standby or (self._woke_utt == self._utt and matched):
+        if not direct and (standby or (self._woke_utt == self._utt and matched)):
             self._woke_utt = self._utt
             await self.wake("wake_sentence", named)
         # 待机时先用小模型筛唤醒，命中后同样复核整句。复核文本仍由网关重新判断。
@@ -594,7 +673,11 @@ class RTSession:
                 return
             if accurate:
                 verified_name = self._match(accurate)[1]
-                if standby and not verified_name:
+                if direct and (verified_name or not verified or uncertain or not self.preview.direct
+                               or not topic(accurate, standby=True, final=True)):
+                    await self._drop_fragment(token,accurate,force)
+                    return
+                if standby and not direct and not verified_name:
                     await self._ignore()
                     await self.set_state("standby", "not_addressed")
                     return
@@ -610,18 +693,27 @@ class RTSession:
         apps = await asyncio.to_thread(recording_apps)
         if token != self._soft_token:
             return
+        if direct and (uncertain or not verified or occupied('native',apps) or not self.preview.direct):
+            await self._ignore()
+            return
         speech_ms = len(samples) / 16.0
         patient = int(cfg.get("silenceMs", 1350))
         force = force or stable
         commit_ms = FRAME_MS if force else commit_silence_ms(
             text, speech_ms, patient, interrupted=self._during in ("speaking", "thinking"))
-        self._soft = {"apps": apps, "named": named, "uncertain": uncertain, "during": self._during, "text": text, "commitMs": commit_ms, "asrMs": asr_ms, "speechMs": int(speech_ms)}
-        ev = {
-            "t": "soft_end", "session": self.sid, "utt": self._utt, "text": text,
-            "commitMs": commit_ms, "asrMs": asr_ms, "speechMs": int(speech_ms),
-            "sinceSpeechEndMs": int((time.monotonic() - self._speech_end) * 1000),
-            "apps": apps, "named": named, "uncertain": uncertain, "during": self._during,
-        }
+        if self.preview.enabled:
+            commit_ms = settle(text,commit_ms,safe=verified and not uncertain,automatic=direct,
+                               interrupted=self._during in ("speaking","thinking"),
+                               addressed=named or self._woke_utt == self._utt or self.preview.invited)
+            # Unlike a deck of cards, an external action cannot be withdrawn
+            # reliably. Let a correction join the instruction before dispatch.
+            if direct and not force and topic(text,standby=True,final=True) in ("desktop","media"):
+                commit_ms=max(commit_ms,1120)
+        self._soft = dict(apps=apps,named=named,uncertain=uncertain,during=self._during,
+                          text=text,commitMs=commit_ms,asrMs=asr_ms,speechMs=int(speech_ms),
+                          direct=direct,corroborated=verified)
+        ev = dict(self._soft,t="soft_end",session=self.sid,utt=self._utt,
+                  sinceSpeechEndMs=int((time.monotonic()-self._speech_end)*1000))
         await self.hub.to_brain(ev)
         if force or self._silence * FRAME_MS >= commit_ms:
             await self._commit(time.monotonic())
@@ -644,13 +736,11 @@ class RTSession:
         self._metric_origin = self._speech_end
         self._metric_waiting = None
         self._await_first_audio = True
-        await self.set_state("thinking", "commit")
-        ev = {
-            "t": "commit", "session": self.sid, "utt": utt, "text": text,
-            "apps": apps, "during": soft.get("during"), "named": soft["named"], "uncertain": soft.get("uncertain", False), "dismiss": bool(DISMISS.match(text)),
-            "asrMs": soft["asrMs"], "speechMs": soft["speechMs"],
-            "speechEndToCommitMs": int((now - self._speech_end) * 1000),
-        }
+        # A standby request becomes visible only after the gateway accepts the final turn.
+        if not soft.get("direct"):
+            await self.set_state("thinking", "commit")
+        ev = dict(soft,t="commit",session=self.sid,utt=utt,apps=apps,dismiss=bool(DISMISS.match(text)),
+                  speechEndToCommitMs=int((now-self._speech_end)*1000))
         await self.hub.to_brain(ev)
         if self.hub.brain is None:
             await self.not_mine(utt, private=True)
@@ -825,7 +915,7 @@ class RTSession:
         # 排着队还没出声的那一轮也一起停，不然它会接着开口
         self._cancelled.update(t for t in (turn, self._next_turn, self._synth_turn) if t)
         self._sentences.clear()
-        if self._render_task and not self._render_task.done():
+        if self._render_task and self._render_task is not asyncio.current_task() and not self._render_task.done():
             self._render_task.cancel()
         while not self._q.empty():
             with contextlib.suppress(asyncio.QueueEmpty):
@@ -837,6 +927,10 @@ class RTSession:
         await self._duck(False)
 
     # ---- 下行语音 ----
+    def _ready_line(self, text):
+        return (self.hub.settings.get("speechMode") == "instant" or
+                self.hub.voice_lines.lookup(text,self.hub.voice_config()) is not None)
+
     def say(self, turn: str, text: Optional[str], filler: bool = False, mic_scope=None) -> None:
         if turn in self._cancelled:
             return
@@ -880,15 +974,19 @@ class RTSession:
                 await self.hub.to_brain({"t": "tts_error", "session": self.sid, "turn": turn, "error": str(exc)[:200]})
 
     async def _speak_one(self, turn: str, text: str, filler: bool) -> None:
-        tts = await self.hub.pick_tts()
+        t0 = time.monotonic()
+        voice = self.hub.voice_config()
+        instant = self.hub.settings.get("speechMode") == "instant"
+        prepared = not instant and self.hub.sentence_playback and self.hub.voice_lines.lookup(text,voice)
+        tts = self.hub.breeze if prepared else await self.hub.pick_tts()
         if self._closed or turn in self._cancelled:
             return
-        voice = self.hub.voice_config()
-        t0 = time.monotonic()
         first = True
         seg: Optional[Dict[str, Any]] = None
 
-        whole = self.hub.sentence_playback and tts.name == "breeze"
+        whole = self.hub.sentence_playback and (tts.name == "breeze" or instant)
+        buffered = (whole and not prepared and not filler and tts.name == "breeze" and
+                    self.hub.settings.get("speechMode") == "balanced")
         clauses = [len(c) * self.hub.ms_per_char for c in re.split(r"[，,。；;：:！？!?、]+", text) if c.strip()]
         clause = 0
         peak = 0.
@@ -950,6 +1048,7 @@ class RTSession:
                     m = {
                         "firstAudioIsFiller": bool(filler),
                         "t": "metrics", "session": self.sid, "turn": turn, "engine": tts.name,
+                        "preparedLine": bool(prepared),
                         "speechEndToFirstAudioMs": int((now - self._metric_origin) * 1000) if self._metric_origin else None,
                         "commitToFirstAudioMs": int((now - self._commit_at) * 1000) if self._commit_at else None,
                         "ttsFirstAudioMs": int((now - t0) * 1000),
@@ -966,7 +1065,7 @@ class RTSession:
             if not sent_any and not filler:
                 # This is a sender-side estimate. It excludes the pause after a
                 # filler and never treats a new paragraph as a word underrun.
-                self._output_mode = "sentence" if whole else ("stream" if tts.name == "breeze" else "system")
+                self._output_mode = "buffered" if buffered else "sentence" if whole else ("stream" if tts.name == "breeze" else "system")
                 if self._body_units:
                     self._between_units_ms += max(0.0, now - self._play_until) * 1000
                 self._body_units += 1
@@ -1037,25 +1136,29 @@ class RTSession:
         if whole:
             # Keep receiving mic frames while the synthesizer works. A stop
             # closes the HTTP stream immediately, even if no new packet arrives.
-            self._render_task = asyncio.create_task(render_sentence(tts.stream(text, voice)))
+            async def publish(pcm):
+                if self._closed or turn in self._cancelled:return False
+                if first and not await self._output_guard.recheck(turn, self._scopes.get(turn)):
+                    return False
+                if seg is not None:seg["tail_ms"]=edge_quiet_ms(pcm,tail=True)
+                return await emit(pcm,time.monotonic())
+
             try:
+                if prepared:
+                    await publish(prepared)
+                    return
+                self._render_task=asyncio.create_task(play_voice(
+                    tts.stream(text,voice), text if buffered else None, publish, time.monotonic, t0,
+                    continuing=self._q.qsize()>1 or self._sentences.pending is not None))
                 try:
                     async with asyncio.timeout(100):
-                        data = await self._render_task
+                        duration=await self._render_task
                 except asyncio.CancelledError:
                     if not self._closed and turn in self._cancelled and not asyncio.current_task().cancelling():
                         return
                     raise
-                if self._closed or turn in self._cancelled:
-                    return
-                elapsed = time.monotonic() - t0
-                duration = len(data) / (2 * SR_OUT)
-                if duration > 0:
-                    self.hub.rtf = elapsed / duration
-                # Check again after rendering, including a call that began
-                # in the last interval of the background guard.
-                if await self._output_guard.recheck(turn, self._scopes.get(turn)):
-                    await emit(data, time.monotonic())
+                if duration>0 and tts.name=="breeze" and not waited:
+                    self.hub.rtf=(time.monotonic()-t0)/duration
             finally:
                 self._render_task = None
                 if seg is not None:
@@ -1131,6 +1234,7 @@ class RTSession:
             await self.set_state("listening", "spoke")
 
     async def close(self) -> None:
+        self.preview.clear()
         await self._duck(False)
         self._closed = True
         self._reset_utt()
@@ -1144,7 +1248,7 @@ class RTSession:
 # 中枢
 # ----------------------------------------------------------------------------
 class RealtimeHub:
-    def __init__(self, get_state: Callable[[], Any], *, synthesizer=None, fallback=None) -> None:
+    def __init__(self, get_state: Callable[[], Any], *, synthesizer=None, fallback=None, voice_lines=None) -> None:
         self._get_state = get_state
         self.sessions: Dict[str, RTSession] = {}
         self.brain: Optional[WebSocket] = None
@@ -1154,6 +1258,7 @@ class RealtimeHub:
         self.say_tts = fallback or NoSynthesizer()
         # Default to continuous sentences. "stream" is the explicit legacy mode.
         self.sentence_playback = os.getenv("JARVIS_TTS_PLAYBACK", "sentence").strip().lower() != "stream"
+        self.voice_lines = voice_lines or VoiceLines()
         self._voice: Dict[str, Any] = {}
         self.settings: Dict[str, Any] = {"idleSec": 180, "bargeIn": "auto"}
         self.quick_asr = asyncio.Lock()  # 边听边认用的小模型，一次只认一段
@@ -1205,12 +1310,13 @@ class RealtimeHub:
         return self._voice
 
     async def pick_tts(self) -> Any:
+        if self.settings.get("speechMode") == "instant": return self.say_tts
         return self.breeze if await self.breeze.healthy() else self.say_tts
 
     async def _prewarm_voice(self, voice: Dict[str, Any]) -> None:
         """空跑一句，把语音模型和这个声音的参考前缀热好。
         实测：换声音后、或闲置一分钟以上，第一句话的首包从约 0.2 秒变成约 0.8 秒。"""
-        if self._warming or self.breeze.streams:  # 正在说话就不用预热，免得抢语音模型
+        if self.settings.get("speechMode") == "instant" or self._warming or self.breeze.streams:  # 正在说话就不用预热，免得抢语音模型
             return
         self._warming = True
         try:
@@ -1224,6 +1330,11 @@ class RealtimeHub:
 
     def warm_tts_if_idle(self) -> None:
         """你一开口就调用：语音模型闲了 20 秒以上，就趁你说话的这一两秒把它热好。"""
+        if self.settings.get("speechMode") == "instant":
+            local = getattr(self.say_tts, "local", None)
+            if local is not None:
+                asyncio.create_task(local.warm())
+            return
         if time.monotonic() - getattr(self.breeze, "last_used", 0.0) > TTS_IDLE_WARM_SEC and self._voice.get("voiceId"):
             asyncio.create_task(self._prewarm_voice(self._voice))
 
@@ -1234,6 +1345,13 @@ class RealtimeHub:
         self._asr_warmed = True
         try:
             noise = (np.random.default_rng(0).standard_normal(16000) * 0.01).astype(np.float32)
+            # Random noise is rejected by VAD before any decoder is run.
+            # A fixed installation asset exercises the three cold paths locally,
+            # without a microphone, logged transcript or session delivery.
+            sample = self.voice_lines.lines.get("数据板打开了。")
+            if sample and self.asr_pref == "adaptive":
+                recorded = np.frombuffer(sample,dtype="<i2").astype(np.float32) / 32768
+                noise = np.interp(np.arange(0,len(recorded),1.5),np.arange(len(recorded)),recorded).astype(np.float32)
             cfg = self.get_config()
             await asyncio.to_thread(
                 self.asr.transcribe_sync, noise, str(cfg.get("assistantName", "贾维斯")), str(cfg.get("wakePhrase", "hey jarvis")), self.asr_pref
@@ -1277,12 +1395,30 @@ class RealtimeHub:
                 asyncio.create_task(self._prewarm_voice(new_voice))
             return
         if t == "settings":
-            self.settings.update({k: msg[k] for k in ("idleSec", "bargeIn") if k in msg})
+            if msg.get("speechMode")=="instant" and self.settings.get("speechMode")!="instant":
+                local = getattr(self.say_tts, "local", None)
+                if local is not None:
+                    asyncio.create_task(local.warm())
+            self.settings.update({k: msg[k] for k in ("idleSec", "bargeIn", "speechMode") if k in msg})
             return
         sid = msg.get("session")
         targets = [self.sessions[sid]] if sid in self.sessions else ([] if sid else list(self.sessions.values()))
         for s in targets:
-            if t == "say":
+            if t == "focus":
+                if not sid or sid != s.sid:
+                    continue
+                was_returning = s.preview.returning
+                s.preview.enabled = msg.get("enabled") is True
+                s.preview.direct = s.preview.enabled and msg.get("direct") is True
+                s.preview.returning = not s.preview.enabled and msg.get("returning") is True
+                if was_returning and not s.preview.returning and s.state == "standby":
+                    # A result for a previous visible window cannot survive hide/show.
+                    s._reset_utt()
+                    s._preroll.clear()
+                if not s.preview.enabled:
+                    s.preview.library_until=0.
+                    s.preview.clear()
+            elif t == "say":
                 text = str(msg.get("text") or "").strip()
                 if text:
                     s.say(str(msg.get("turn") or ""), text, filler=bool(msg.get("filler")), mic_scope=msg.get("micScope"))
@@ -1303,6 +1439,9 @@ class RealtimeHub:
                 await s.not_mine(str(msg.get("utt") or ""), private=bool(msg.get("private")))
             elif t == "accepted":
                 if s._pending and s._pending[0] == msg.get("utt"):
+                    if s.state == "standby" and msg.get("direct") and s.preview.direct:
+                        await s.set_state("thinking","addressed")
+                    s.preview.accepted(s._pending[1],time.monotonic())
                     s._pending = None
                     s._idle_sec = None
                     s._last_voice = s._engaged = time.monotonic()

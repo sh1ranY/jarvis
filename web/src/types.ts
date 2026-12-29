@@ -136,6 +136,7 @@ interface SourceState {
 
 export interface BoardCard extends CardBase {
   type: 'board';
+  initialTab?: 'daily';
   analyticsFocus?: AtlasFocus | {view:'wiki';page?:string};
   now: number;
   today: Omit<TodayCard, 'type'>;
@@ -224,6 +225,7 @@ export interface RtSettings {
   idleSec: number;
   bargeIn: 'auto' | 'on' | 'off';
   addressMode?: 'auto' | 'called';
+  speechMode?: 'instant' | 'balanced' | 'natural';
   /** 来消息时念哪些：私聊和点名我的 / 群消息也念 / 都不念 */
   msgVoice?: 'people' | 'all' | 'off';
   /** 思考强度：快而短 / 均衡 / 换强模型答得更详细 */
@@ -239,6 +241,8 @@ export interface TurnMetrics {
   ttsFirstAudioMs?: number | null;
   speechEndToFirstAudioMs?: number | null;
   heldPhrase?: string | null;
+  preparedLine?:boolean;
+  speechEndToContentPacketMs?:number | null;
   speculative?: boolean;
   interrupted?: boolean;
 }
