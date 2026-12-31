@@ -7,6 +7,37 @@ import numpy as np
 from focus import Preview, topic, corroborated, same_display, terms, settle, reviewable, reviewed_body, library_dispute, framed
 
 class SpeechFocus(unittest.TestCase):
+    def test_fronted_lesson_object(self):
+        from endpoint_policy import incomplete,commit_silence_ms
+        from focus import after_correction
+        for s in ('把电容充电的过程给我演示一遍','把主键的用法请你解释一下',
+                  '麻烦你把数据库内连接帮我演示一遍','将这道例题给我再讲一遍',
+                  '贾维斯把采样混叠的现象给我演示一遍'):
+            self.assertFalse(incomplete(s),s)
+            w=after_correction(s,commit_silence_ms(s,3900,1350))
+            self.assertTrue(608<=w<=900,(s,w))
+        for s in ('给我演示一遍','麻烦你给我讲一遍','请你解释一下','我上课没听懂你再给我演示一遍',
+                  '把文件给我演示一遍','把电容充电的过程给我演示一遍然后',
+                  '他们说把这道例题给我讲一遍','把这个给我演示一遍',
+                  '把这道例题发给我再给我演示一遍','明天把课件给我介绍一下'):
+            self.assertTrue(incomplete(s),s)
+
+    def test_studio_hints_are_only_partial_icons(self):
+        from focus import studio_cue
+        for q,want in [
+            ('演示导航动画','route'),('从车站到学校怎么走','route'),('请帮我规划一下步行路线','route'),
+            ('圈出三赫兹','mark'),('用箭头指出选项C','mark'),('标出题中第一个主键','mark'),
+            ('用这道题的参数画图','sketch'),('按题画图','sketch'),('帮我画出充电曲线','sketch'),
+            ('演示数据库内连接','lesson'),('给我讲讲时序图','lesson'),('这道题为什么选C','lesson')]:
+            self.assertEqual(studio_cue(q),want,q)
+            self.assertFalse(studio_cue(q,standby=True),q)
+            self.assertEqual(studio_cue('贾维斯，'+q,named=True,standby=True),want,q)
+            self.assertNotIn(topic(q,standby=True,final=True),['route','sketch','mark','lesson'])
+        for s in ['别打开导航','同学用这道题的参数画图','数据板','讲题','圈出','演示','主键','课程标题',
+            '妈妈请演示一下导航动画','老师说打开地图','他说圈出三赫兹','导航画面不错','如果演示数据库内连接会怎样',
+            '贾维斯别演示电容充电','演示导航动画算了','打开地图然后发给他','打开地图上的共享屏幕','“帮我打开导航”']:
+            self.assertFalse(studio_cue(s,named=True),s)
+
     def test_fragment_can_request_review_but_never_supply_authority(self):
         for raw,full in [('那个你把学习本调出来吧','那个你把学习板调出来吧'),
                          ('后帮我把那个数据板打开吧','然后帮我把那个数据板打开吧')]:
@@ -153,6 +184,34 @@ class SpeechFocus(unittest.TestCase):
         self.assertEqual(settle('打开数据板',850,**{**opts,'automatic':False,'addressed':True}),160)
         self.assertEqual(settle('打开播放器',950,**opts),950)
 
+    def test_preview_speed_does_not_authorize_a_surface_during_a_pause(self):
+        from focus import after_correction
+        for q in ('打开数据板','贾维斯，你把我的数据板打开','给我显示一下数据板',
+                  '麻烦把练习库切出来','把空白地图调出来','打开数据库的题库',
+                  '给我演示电容充电的过程','打开学习面板','打开导航',
+                  '从学校到图书馆怎么走','帮我看看我的数据版','给我看一下数据板'):
+            self.assertGreaterEqual(after_correction(q,160),608,q)
+            self.assertEqual(after_correction(q,1120),1120,q)
+        for q in ('为什么天是蓝色的','告诉我什么是数据板','导航算法为什么要用图',
+                 '停下','别说了','你能告诉我充电的原理吗','刚才是谁做的向量切分'):
+            self.assertEqual(after_correction(q,352),352,q)
+
+    def test_only_complete_explanations_get_the_shorter_wait(self):
+        from endpoint_policy import explanation_wait
+        for q in ('广场喷泉背着太阳看才有彩虹换个方向就没了给我解释下',
+                  '图书馆的玻璃外面总是有水珠这个现象是怎么形成的',
+                  '硬盘明明能存东西运行时却还得搬到内存你给我捋捋原因',
+                  '两段视频看着一样高清为什么文件大小却能差出这么多',
+                  '在体育馆里喊话听起来字和字连在一起说说其中的声学原理',
+                  '复习专有名词记过就忘换啥办法记更牢'):
+            self.assertEqual(explanation_wait(q,8300,976),608,q)
+            self.assertEqual(explanation_wait(q,8300,480),480,q)
+        for q in ('然后我想问一件事想知道怎么','比如霜是怎么形成的',
+                  '先打开我的数据板再讲讲原理','解释一下老师讲的内容然后',
+                  '提醒我明天回来问问怎么形成的','跟同学说一下为什么会这样',
+                  '帮我改一下作业再说说原理','如果我去搜一条新闻想知道为什么',
+                  '刚才说的话怎么解释或者','先别急等我想想怎么说','给我解释下'):
+            self.assertEqual(explanation_wait(q,8300,976),976,q)
     def test_topic_hint_lifetime_and_disagreement(self):
         p=Preview()
         p.accepted('你的知识库怎么更新',10)

@@ -1,3 +1,4 @@
+import {screenView} from './display-request.mjs'
 // Resolve who has the floor when the speaker carries on after a pause.
 // Only decisions about a completed sentence. These rules do not grant permission for a task.
 // Decide whether the name is the subject of a report, not permission to respond.
@@ -17,7 +18,15 @@ function describesAgent(rest) {
   const review=/(?:还?挺|蛮|也太|可真|确实|居然|竟然|果然|好像|感觉|简直|至少|一点都不|真是|似乎|比以前|进步|退步|有点|听起来|听着|准确多|出乎|没想到|老是|总是|老爱|太.{1,3}了|很(?:好|准|稳|慢|快|有用|清楚|自然|奇怪|生硬))/;
   const aspect=/^(?:(?:最近|这次|新|刚|现在|的|这个|那个|又|老是|刚才|今天|新版|刚刚|刚才的)){0,3}(?:功能|版本|模式|声音|音色|回答|建议|识别|转写|语音|表现|反应|打断|提醒|发音|记录|推荐|操作|回复|理解|速度|记忆|讲解|效果|更新|用起来|用着|读起来)/;
   if(!frame && !(aspect.test(rest)&&review.test(rest)))return false;
+  if(frame && /^.{0,5}(?:没|又没|没能)(?:识别|听清|听到|听懂|明白|理解)(?:出来|过)?我(?:在|刚才)?(?:说|问)(?:的|了)?什么(?:小|老|阿)[一-鿿]{1,2}$/.test(rest))return true;
   const part=frame?rest.slice(frame[0].length):rest;
+  if(frame&&/^(?:[他她它](?:又|还|也)?)?(?:帮|替)我(?:找|写|算|读|查|做|改|选|打|发|放|打开)(?:到|好|完)?[了过]/.test(part)&&
+     !/(?:吗|哪|什么|怎么|能否|几[张首个次]|请你|帮我再|就好|就行)/.test(part))return true
+  // A time adverb followed by an impersonal question is not a report
+  // about the assistant. Supplying a topic never confers action rights.
+  if(frame&&/^(?:没(?:有)?|有|从|在|是|学|用|看到|听到)/.test(part)&&
+     /(?:哪里?来的|从哪儿?|干嘛还|凭啥|为啥还|为什么还|咋就|怎么就)/.test(part)&&
+     !/[我你他她它您咱]|说过|告诉|问我|又说|提到|屏幕|[打点]开|提醒|播放|发给|删除|请你|助手|听清|识别|回答|回复|文件|没反应|打断|唤醒|谁|评测|挺好/.test(part))return false
   if(!part||/^(?:你(?:能|可|来|先|给|再|帮|说|把|听|提|在|不|要|回|讲|漏|弄|算|查|记|有|读|忘)|我(?:想|要|希望|是|让|问|要问|没|刚)|请|麻烦|帮我|替我|别|先别|继续|不用|再|说一?下|讲一?下|停|暂停|打住|先停|安静|回来|接着|重来|先说|重新|换成|改成)/.test(part))return false;
   if(/(?:我想知道|我想问|请你|麻烦你?|你能|你把|你再|你来|你帮|你先|帮我|给我再|再给我|能不能|可不可以|方不方便|你能否|你可否|重新|能否|再(?:次|说|讲|查|念|读|列|看|播|算|帮|解释|确认)|换成|改成|改到|更正|确认一下|记一下|提醒我(?:明天|后天|下周)|不要再|别再|你记|继续|别发|别读|别做|记得|直接把|不是.{1,10}是|应该是|我指的是|你漏了|你搞错|说错了|听错了|算错了)/.test(part))return false;
   if(/(?:怎么|为什么|如何|什么意思|什么|哪[个一里几天些次门种条儿]|多少|多久|多长|几[点时次页个分]|谁|可不可以|需不需要|要不要|有没有|是不是|会不会|对不对|行不行|能.{0,12}吗|吗[呀呢啊]?|呢|啥)$/.test(part)
@@ -35,7 +44,7 @@ export function referredAssistant(t,q={}) {
   if(!prefix&&!q.attachedName&&!q.afterName)return false;
   const rest=prefix?(literal?t:lead).slice(prefix.length):t;
   if(!rest)return false;
-  if(describesAgent(rest))return true;
+  if(!screenView(rest)&&describesAgent(rest))return true;
   // 人名放在句末也是称呼。限定为完整的问句，避免把“发给老王”解释成呼叫人。
   if(/(?:吗|呢|吧|啊|呀|对不对|是不是|有没[有]|行不行|你觉得)(?:(?:老|小|阿)[\p{Script=Han}]{1,2}|同学|老师|师傅|学长|学姐|同桌|兄弟|同事)$/u.test(rest))return true;
   if(/^(?:的(?:回答|建议|语音|功能|转写|版本|更新|识别|模型|设置|结果|说法)|(?:这次|那个|新|最近的?)(?:更新|版本|功能|回答|建议|说法|识别|服务)).{0,20}(?:你们?|大家|咱们)(?:觉得|听|感觉|用|体验|试|看|知道|有没有|测试|玩|见|听说)/.test(rest))return true;

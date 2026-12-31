@@ -9,7 +9,7 @@ import numpy as np
 TOPICS = (
     ('wiki', r'知识库的?(?:维基|危机|微机|wiki)|维基|wiki'),
     ('board', r'数据[板版]|数据面板|仪表[盘板]|dashboard|星图'),
-    ('study', r'学习(?:面)?[板版]|学习进度|复习进度|错题|题库'),
+    ('study', r'学习(?:面)?[板版]|练习库|复习进度|错题|题库'),
     ('deadlines', r'截止|待办|倒计时|考试安排|日程|deadline'),
     ('today', r'今日面板|今天的?安排|今天的?面板|今日简报'),
     ('attention', r'注意力|时间都?花在'),
@@ -157,6 +157,23 @@ _ASKED = tuple((key,re.compile(r"^(?:我|我的|你看|查一下|帮我看看)?(
     ("deadlines",r"(?:离|距离|还有多久|还有几天|下一门|下次)?(?:期末|考试|截止)"),
     ("today",r"(?:是几月|是星期|几月几号|星期几|几点|伦敦几点)")
 ))
+# These four icons exist only while a partial is being heard. They deliberately
+# have no representation in topic(...,final=True), which can admit a request.
+_STUDIO_CUES=tuple((k,re.compile(p)) for k,p in (
+    ('route',r'(?:演示|打开|规划|显示|展示|看看|看一下|查看|查一下|预览|预演|试试|来个)(?:一下|一个)?(?:这条|我的)?(?:地图|路线|导航|步行路线|驾车路线)|从.{1,18}到.{1,18}(?:怎么走|的?路线|的?导航)'),
+    ('sketch',r'(?:用|根据|照着|按)(?:这|本|当前)?(?:道|个)?题(?:干|目)?(?:里|中)?(?:的)?(?:条件|数据|参数|数值)?(?:给我)?画|画(?:一下|一张|一个|出|个|张)?(?:采样|波形|正弦|信号|充电曲线|电容)'),
+    ('mark',r'(?:圈出|圈一下|框出|框一下|标出|高亮|用(?:箭头|光点)(?:指一下|指向|指出|标出|标记)?|标一下|指出)(?:来|一下|题中|题目里|这个|题干里|题里的)?(?:选项|答案|第|学号|主键|外键|频率|波形|图中|题干|电阻|电容|按钮|放大|缩小|[一二三四五六七八九十0-9]+(?:赫兹|微法|千欧))'),
+    ('lesson',r'(?:演示|讲解|讲讲|解释|教我|展示|试做|打开|看看)(?:一下|一遍|一道|这道|当前)?(?:数据库|主键|外键|内连接|左连接|时序图|实序图|采样|信号|充电|电容|标注示例|讲题|题目|题|例题)|(?:这|当前)道题(?:我|该|要|怎么|为啥|为什么|能不)')
+))
+_CUE_LEAD=re.compile(r'^(?:请你?|麻烦你?|帮我|给我|你能不能|能不能|你可以|可以){0,3}')
+def studio_cue(text, *, standby=False,named=False):
+    if not text or len(text)>100 or standby and not named or re.search('[“”「」:：]',text):return ''
+    s=compact(text)
+    if _NEVER.search(s) or re.search(r'他说|她说|人家|老师|同学|朋友|以前|昨天|刚才|你们|别的|看见|提到|你说|听说|如果|以为|不对|先停|改口|重来|还是算|帮忙跟|提醒|发个|然后发|不要|不要了',s):return ''
+    if named:s=_NAME.sub('',s)
+    s=_CUE_LEAD.sub('',s)
+    return next((k for k,p in _STUDIO_CUES if p.match(s)),'')
+
 def topic(text, *, standby=False, named=False, final=False, invited=False):
     """An inexpensive privacy filter. Final permission lives at the Mac gateway."""
     s = request_form(compact(terms(text)))
@@ -198,6 +215,20 @@ def same_display(left,right):
     exact = r'(?:(?:你好|嘿)?贾维斯)?(?:你|帮我|请|给我|把|将|我的?|那个|一下|打开|调出|展示|显示|拉出来|切到){1,8}(?:数据|学习)[版板](?:给我)?(?:打开|调出来|拉出来)?(?:吧|啊|一下|好吗)?'
     return (bool(_SHOW.search(a) and re.fullmatch(exact,a) and re.fullmatch(exact,b))
             and a.replace('版','板') == b.replace('版','板'))
+
+_SURFACE_VERB=re.compile(r'打开|开启|调出|切(?:换)?[到出]|转到|唤出|叫出|点开|给我看|帮我看|拉出|显示|展示|演示|进入|切进|展开|导航到|规划|怎么走|怎么去|带我去')
+_SURFACE_NOUN=re.compile(r'数据[版板]|学习[版板台]|练习库|面板|仪表盘|导航|地图|路线|题库|试卷|模考|教具|教学|白板|画板|课堂|充电|时序图|主键|外键|示例|曲线|课件|图解|动[效画]|采样|波形|事务隔离')
+def after_correction(text: str, wait: int) -> int:
+    """Keep an early cue, then hear another clause before changing a surface.
+
+    Twenty 32 ms silent frames leave space for a breath and a VAD onset.
+    This is only a lower bound. Never reduce the action or uncertainty wait.
+    """
+    s=compact(text)
+    if (_SURFACE_VERB.search(s) and _SURFACE_NOUN.search(s)
+            or re.match(r'^(?:(?:你好|嘿)?贾维斯)?(?:你|请|先|帮我|给我|麻烦你?){0,4}从.{2,48}(?:到|去|前往).{2,48}(?:怎么走|怎么去|如何走|有多远|路线|导航)$',s)):
+        return max(wait,640)
+    return wait
 
 def settle(text, wait, *, safe, automatic, interrupted, addressed=False):
     """Shorten a complete, reversible display command only. Keep time for a change of mind."""
@@ -253,10 +284,20 @@ class Preview:
         self.returning=False
         self.job=None
         self.bystander_until=0.
+        self.reset_address()
         self.is_tail=False
         self.invited_until=0.
         self.invited=False
         self.clear()
+
+    def reset_address(self):
+        self.clause_until=0.
+        self.follows_other=False
+
+    def side_clause(self,end):
+        # An ASR veto can land at the first comma. Keep no words or audio.
+        # Measure from the last voiced frame, never from decoder completion.
+        self.clause_until=end+1.28
 
     def hold(self, end):
         # Retain only a deadline. The next clause of a quoted instruction may begin
@@ -268,10 +309,12 @@ class Preview:
 
     def start(self, now):
         self.is_tail=now<self.bystander_until
+        self.follows_other=now<self.clause_until
         self.invited=now<self.invited_until
         self.invited_until=0.
 
     def clear(self):
+        self.literal_lead=False
         self.next_frame=24
         self.current=''
         self.epoch=object()
@@ -303,9 +346,13 @@ class Preview:
                         cfg.get('wakePhrase','hey jarvis'),'sensevoice',None,True)
                 if not valid():return
                 named=s._match(res.text)[1]
+                if named and len(samples)<33500 and compact(res.text).startswith('贾维斯'):
+                    self.literal_lead=True
+                if self.follows_other and not named:return
                 standby=s.state=='standby'
                 if standby and not (named or self.direct and not self.is_tail):return
-                kind=topic(res.text,standby=standby,named=named,invited=self.invited and not self.is_tail)
+                kind=studio_cue(res.text,standby=standby,named=named) if not self.is_tail else ''
+                if not kind:kind=topic(res.text,standby=standby,named=named,invited=self.invited and not self.is_tail)
                 if kind==self.current:return
                 apps=await asyncio.to_thread(probe)
                 if valid():

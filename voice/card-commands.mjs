@@ -1,3 +1,4 @@
+import {addressedToPerson} from './utterance-scope.mjs'
 /**
  * 调出面板的两条路：
  *   1. 听到“把学习板调出来”这类话，本地规则立刻调（不等模型）：detectCards / parsePanelCommand
@@ -5,6 +6,8 @@
  *
  * 语音转写会把“板”听成“版/班/办”，“简报”听成“剪报”，规则按听写结果写，不按标准写法写。
  */
+import {viewRequest,bankDestination,studyRepair} from './display-request.mjs'
+import {restatedView} from './speech-frame.mjs'
 export const CARD_TYPES = ['today', 'study', 'deadlines', 'attention', 'messages', 'board'];
 
 const PANEL = '(?:面板|看板|板块|板子|板|版面|版块|版|班|办|卡片|卡|页面|界面)';
@@ -40,7 +43,11 @@ const panelRef=/(?:数据|学习[板版班办]|仪表[板盘]|看板|面板|卡�
 const deniedAction=/(?:不要|不用|不必|不准|不许|不能|不想|不需要|不让|不希望|不可以|先?别|没有?|暂缓|禁止|取消|勿).{0,18}(?:开|调|显示|展示|看|弹|切到|收起|关|隐藏|拉出来)/;
 function unrequested(text) {
   const t=String(text||'').normalize('NFKC').replace(/\s/g,'');
-  const clean=t.replace(/能不能|可不可以|能否/g,'');
+  // The negative in “数据没看完，把数据板打开” describes the
+  // reading, not the requested action. Keep every other veto intact.
+  if(viewRequest(text)==='board')return false;
+  const clean=t.replace(/能不能|可不可以|能否/g,'')
+    .replace(/^(?:(?:手头|今天|我)的?)?(?:数据|统计|进度)(?:还)?没看[全完][，,]?(?=(?:再|请|帮我|先|直接){0,3}(?:把数据[板版]|打开数据[板版]))/,'');
   return deniedAction.test(clean) || /^(?:[“「『"‘]|(?:他|她|别人|有人|刚才[他她我])(?:刚才)?(?:说|问|叫|让)|[小老][\u4e00-\u9fff][，,]?你)/.test(t)
     || /(?:为什么|为何|怎么)(?:还|又|没|不能|不|自动|会|自己){1,4}(?:开|打开|弹|关|收起)/.test(t);
 }
@@ -48,7 +55,10 @@ function unrequested(text) {
 const editionRef=/(?:学习|数据)版(?:本|号|权|的?(?:协议|说明|软件|安装包|文件|程序|客户端))|(?:软件|应用|程序|产品|客户端|app)(?:的)?(?:学习|数据)版/i;
 export function blockCardDisplay(text) {
   const t=String(text||'').normalize('NFKC').replace(/\s/g,'');
-  if(editionRef.test(t))return true;
+  if(editionRef.test(t)||addressedToPerson(t))return true;
+  if(t.includes('学习')&&(viewRequest(t)==='home'||studyRepair(t)))return true;
+  if(t.includes('题库') && (bankDestination(t)||viewRequest(t)==='bank'||
+    /(?:学习|数据库|软件工程|信号与系统|课程).{0,12}题库/.test(t)&&/(?:打开|调出|切到|进入|点开|要开|开学习|(?:想|准备|打算|开始)刷题|不对.{0,9}题库)/.test(t)))return true;
   return panelRef.test(t) && panelAction.test(t) && (unrequested(t)
     || /数据(?:盘|表|包|本|库|文件|结构|集|源|线|手册)/.test(t) && !/(?:数据[板版]|仪表盘|面板)/.test(t)
     || /(?:转发|发给|发出去|发送|删除|清空|上传|发布)/.test(t));
@@ -68,6 +78,14 @@ export function parsePanelCommand(text, cfg={}) {
       break;
     }
   }
+  if(viewRequest(text)==='board')return 'board';
+  const framed=restatedView(t);
+  if(framed && /数据[板版]/.test(framed))t=framed;
+  // Require a complete panel instruction. A purpose clause alone never
+  // requests action and cannot grant authority to an unrelated suffix.
+  if(/^(?:我(?:想|想要|要|得|的)?(?:瞄一?眼|看一?下|核对|看看|查一?下)(?:最近的?|几项|一下|这些|几个)?(?:统计汇总|数据汇总|指标|数据|统计))?(?:麻烦你?|请你?|你|帮我|给我|先){0,3}(?:把|将)(?:那个|我的|这个)?数据[板版](?:给我|帮我)?(?:切出来|摆到屏幕上|放到屏幕上|放出来|摆出来)(?:给我(?:看看|瞅瞅|看一眼))?(?:呗|吧|啊|啦)?$/.test(t))return 'board'
+  // "屏幕" is the output surface here, not a request to inspect the desktop.
+  if(/^(?:(?:我想|我准备|我要)(?:先|再)?(?:核对|对一?遍|看一?眼|看下)(?:手头|今天|这周)?(?:各项|一下|全部)?(?:指标|数据|进度)|(?:桌面|窗口|屏幕)(?:空着|太小了?)(?:不方便|不好)(?:看|核对)(?:整体|当前|全部)?(?:状态|情况|数据))?(?:麻烦你?|请你?|你|帮我|给我|先){0,3}(?:把|将)(?:那个|我的|这个)?数据[板版](?:给我|帮我|直接|先)?(?:(?:切到|放到|调到|摆到)(?:屏幕|桌面)上)?(?:亮出来|展出来|显示出来|展示出来|摆出来|展示一下|(?:展示|显示)在(?:我的)?屏幕上)(?:呗|吧|啊|啦)?$/.test(t))return 'board'
   const request=t.replace(panelPrefix,'');
   if(!onlyPanel.test(request))return null;
   return detectCards(request)[0] || null;

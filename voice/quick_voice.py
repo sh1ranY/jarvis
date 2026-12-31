@@ -26,10 +26,47 @@ LINES=(
     '我会结合称呼、对话上下文和其他应用的收音状态来判断。','拿不准时，我会尽量保持安静。',
     '我查一下。','我看一下。','我找一下。','我看一眼。','我记一下。','好，我出声了。'
 )
-SAMPLE_BYTES=48 # mono signed 16-bit, 24 kHz, milliseconds
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+# Only trusted UI and lesson strings. Content, answers and dynamic numbers
+# (including a map route, grades or messages) never enter this directory.
+UI_LINES=tuple(dict.fromkeys(tuple(t for t in LINES if t not in {
+    '我查一下。','我看一下。','我找一下。','我看一眼。','我记一下。'
+})+(
+    '蓝线一秒振动三次。','先看上方的三个参与者。','每条竖虚线都是一条生命线。',
+    '小林的编号是十七。','先找右上角的加号。','电容一开始没有电荷。','开始时电容上没有电压。',
+    '这条路线从南门出发。','请填好两个地点，再点规划。','地点会发给苹果地图。',
+    '练习库已打开。','练习库需要登录。','登录后会回到你选的课程。','请先在练习库登录。',
+    '这道例题只在本机练习。','题目已经换了。','回到对话了。','这一处已经标出来了。',
+    '已收起标记。','已收起图示。','已切到实时男声。','语音已暂停。','已标出放大按钮。',
+)))
+UI_PROFILE='kokoro-yunxi-1055-v1'
+SAMPLE_BYTES=48 # mono signed 16-bit, 24 kHz, milliseconds
+
+def read_verified(root,entries,allowed):
+    for line in allowed:
+        row=entries.get(line)
+        if not isinstance(row,dict):continue
+        asset=root/(digest(line.encode())[:20]+'.pcm')
+        try:
+            if asset.is_symlink() or not asset.is_file() or not 4800<=asset.stat().st_size<=SAMPLE_BYTES*7500:continue
+            pcm=asset.read_bytes()
+            if len(pcm)%2==0 and row.get('hash')==digest(pcm):yield line,pcm
+        except OSError:continue
+
+def offline_lines(root):
+    if not root:return {}
+    path=Path(root)/UI_PROFILE
+    try:
+        index=path/'index.json'
+        if path.is_symlink() or index.is_symlink() or not index.is_file() or index.stat().st_size>90000:return {}
+        manifest=json.loads(index.read_bytes())
+        if manifest['profile']==UI_PROFILE and manifest['sampleRate']==24000:
+            return dict(read_verified(path,manifest['lines'],UI_LINES))
+    except (OSError,KeyError,ValueError,TypeError,AttributeError):pass
+    return {}
 
 class VoiceLines:
     """Load a bounded, static asset set once. Corrupt or stale audio falls back to synthesis."""
@@ -52,16 +89,7 @@ class VoiceLines:
             entries=manifest['lines']
             if not isinstance(entries,dict):return
             self.profile=voice
-            for line in LINES:
-                row=entries.get(line)
-                if not row or not isinstance(row,dict): continue
-                asset=root/(digest(line.encode())[:20]+'.pcm')
-                try:
-                    if asset.is_symlink() or not asset.is_file() or not 4800<=asset.stat().st_size<=SAMPLE_BYTES*7500:continue
-                    pcm=asset.read_bytes()
-                    if len(pcm)%2==0 and row.get('hash')==digest(pcm):
-                        self.lines[line]=pcm
-                except OSError:continue
+            self.lines=dict(read_verified(root,entries,LINES))
         except (OSError,KeyError,ValueError,TypeError,AttributeError):return
 
     def lookup(self,text,voice):

@@ -18,6 +18,68 @@ In the voice source, [focus.py](../voice/focus.py) produces short-lived topic hi
 
 A host can select adaptive buffering, full sentences or its system voice. For the optional local phrase bank, inject a [VoiceLines](../voice/quick_voice.py) instance into RealtimeHub with explicit voice and asset directories. It checks the profile, sample rate, phrase and audio digest before accepting a clip. Missing or mismatched clips fall back to the supplied synthesizer. The repository supplies no recordings, profiles or generated voice assets.
 
+## Three interactive examples
+
+Open **Explore** in the [demo](demo/) or go straight to a scene.
+
+| Scene | Try it | What to check |
+| --- | --- | --- |
+| [RC charging](demo/?scene=lesson) | Drag the marker or use the arrow keys on the time slider. | With 10 kΩ, 10 µF and a 5 V supply, the voltage reaches 3.16 V at 100 ms and 99.3% of its final value at 500 ms. |
+| [Sampling](demo/?scene=practice) | Ask for a hint, then choose a second frequency. | At 5 samples per second, 2 Hz and 3 Hz cosines with the same amplitude and zero initial phase agree at every sample, yet differ between samples. |
+| [Walking route](demo/?scene=route) | Select a landmark or step through the directions. | The solid path ends at the selected landmark. The dashed path shows the remaining walk. The campus is fictional. |
+
+The [sample controller](../web/demo/boot.mjs) accepts `show RC charging`, `show an example` and `campus route` in the text box. It maps complete phrases to [three fixed views](../web/src/workshopView.ts). A page parameter cannot supply an external destination. The examples need no account, location, microphone, file picker or model. No answers go to a gradebook.
+
+For host applications, [studioCommand](../voice/studio-intent.mjs) parses a complete request into a proposed view. The host owns authorization, context and execution. A mention inside quoted or cancelled speech must not trigger a command.
+
+## Optional local speech
+
+The default tests use generated inputs. Run `npm run test:voice` with Python 3.12 and NumPy. The [session integration tests](../voice/test_first_sentence.py) inject a small synthesizer, including a case where another application is using the microphone. They exercise actual queue and cancellation code. The tests do not measure the time a listener waits.
+
+A host can supply [Speaker](../voice/speech_pipe.py) to [RealtimeHub](../voice/realtime.py) under the keyword `speaker`. Select `speechMode="dialogue"` via the settings message. The worker prepares speech in memory. A preview cannot authorize output. [FirstSentence](../voice/first_sentence.py) checks the session, utterance, source, ticket, confirmed text and turn before consuming a buffer once. Cancellation or loss of focus discards it. During playback with automatic interruption and no echo cancellation, a focused session can recognise an isolated stop. That audio cannot start another request.
+
+To run the optional Apple Silicon worker, supply a trusted Python environment and compatible local model files. The Kokoro path was exercised with MLX 0.33.0, MLX Audio 0.6.13 and Misaki 0.9.4. Follow the licenses for [MLX Audio](https://github.com/Blaizzy/mlx-audio) and [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M). Keep weights and generated voice files outside this checkout.
+
+| Variable | Value for the Kokoro worker |
+| --- | --- |
+| `JARVIS_STREAM_SPEECH` | Absolute path to the worker’s Python executable |
+| `JARVIS_SPOKEN_MODELS` | Parent directory containing the complete `Kokoro-82M-bf16` model and voice pack |
+| `JARVIS_SPEAKER` | `yunxi` for the supported first-sentence path |
+| `JARVIS_STATIC_SPEECH` | Optional. Set to `0` to use the stock layers when diagnosing model compatibility. |
+
+Run this check from `voice/` after setting the paths. It renders one sentence without playing or saving audio.
+
+```python
+import asyncio
+from speech_pipe import Speaker
+
+async def smoke():
+    speaker = Speaker()
+    try:
+        speaker.warm()
+        if speaker.starting:
+            await speaker.starting
+        if not speaker.ready:
+            raise RuntimeError("Check the local executable, model files and dependencies")
+        pcm = b"".join([part async for part in speaker.chunks("先看电容两端的电压。", speaker.persona)])
+        assert pcm and len(pcm) % 2 == 0
+        print(f"{len(pcm) / 48000:.2f} seconds of mono 24 kHz audio")
+    finally:
+        await speaker.close()
+
+asyncio.run(smoke())
+```
+
+[Optional transcription](../voice/hearing.py) uses a separate local reader configured by `JARVIS_LISTEN_PYTHON` and `JARVIS_LISTEN_MODEL`. It can compare readings for a question the host already accepted. A second transcript cannot authorize a desktop action. No recognizer or account starts when the browser demo opens.
+
+## Finding a page after a revision
+
+Run [`npm run demo:lesson`](../examples/lesson.mjs). It creates an in-memory SQLite database, finds “primary key” from a Chinese query, then changes a slide from page 12 to page 14. The same query must cite page 14. A request specifically for page 12 must return no match.
+
+[Chunk updates](../memory/db.mjs) preserve the SQLite row ID used by the full-text index. [Catalog refresh](../memory/catalog.mjs) tracks changed first passages and mail, then repairs missing and orphaned directory entries during migration. The transaction updates the derived directory without rewriting the source files. [Tests](../memory/course-pages.test.mjs) cover repeated edits, stale entries, missing pages and course boundaries.
+
+[Page lookup](../memory/course-lookup.mjs) starts with FTS5 and filters candidates by course, page and source. Call [locate](../memory/course-match.mjs) with `null` as its third argument to stay lexical. A host with its own local embedding and reranking models can supply a dense reader for incomplete matches. The CLI example does not download models or create a second question bank.
+
 ## Following a source
 
 Run `npm run demo:library` to index two fictional documents, repeat the scan without changes, and search by project and year. The example erases its own temporary folder on exit.

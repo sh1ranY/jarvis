@@ -59,7 +59,7 @@ function numbered(heading){
     if(m)return pg(m);
   }
 }
-const getPage=r=>r.page??numbered(r.heading);
+export const getPage=r=>r.page??numbered(r.heading);
 export function pageViews(r){
   if(r.page||!r.text?.includes('\n['))return [r];
   const views=[];

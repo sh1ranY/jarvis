@@ -11,6 +11,7 @@ import { CardView } from './cards';
 import { ResultFlow, type Cue } from './resultMotion';
 import { MotionContext } from './useResultMotion';
 import { Hush } from './Hush';
+import {Workshop} from './Workshop';
 import { Settings } from './Settings';
 import type { BoardCard, BrainStatus, Card, MessagesCard, DataCardType, OrbState, RtSettings, TodayCard, Turn } from './types';
 
@@ -432,7 +433,7 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (dictating) return;
+      if (dictating || document.querySelector('dialog.workshop[open]')) return;
       const typing = document.activeElement instanceof HTMLInputElement;
       if (e.key === 'Escape') {
         if (openSettings) return;
@@ -509,6 +510,7 @@ export function App() {
           <span className="name">贾维斯{window.jarvisSample && <> · 演示</>}</span>
         </div>
         <div className="top-actions glass">
+          {window.jarvisSample && !rt.hud && <Workshop/>}
           {latency && (
             <button className="latency" data-held={latency.held ? '1' : undefined} onClick={(e) => { e.currentTarget.focus(); setOpenSettings(true); }} title={latency.held ? '上一句过渡语音频到达' : '上一句说完到正文音频到达'}>
               {(latency.ms / 1000).toFixed(1)}

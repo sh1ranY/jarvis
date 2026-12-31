@@ -8,6 +8,8 @@
 
 完整系统留在我的 Mac 上。公开版提供可运行的界面，以及语音、检索、Wiki 和命令护栏的实现与虚构样例。下文的性能数据来自各节注明的本机系统或独立实验。
 
+**[拖动电容曲线](https://sh1rany.github.io/jarvis/demo/?scene=lesson) · [做一道采样题](https://sh1rany.github.io/jarvis/demo/?scene=practice) · [预演校园路线](https://sh1rany.github.io/jarvis/demo/?scene=route)**。把时间滑到 100 ms，看看电压为什么是 3.16 V。例题可以先看提示，再叠加两条波形。路线可以逐段点开，全程使用虚构地图。
+
 **[看一轮对话](https://sh1rany.github.io/jarvis/demo/?scene=preview)**。先看它听到了什么，再看学习卡片展开。按 Esc 可以取消，点右上角播放键可以再试一次。在[消息页](https://sh1rany.github.io/jarvis/demo/?scene=messages)点回答里的人数或群数，就能筛选会话。在星图里点「Recent only」，只看最近七天有改动的文件。网页使用虚构事件，演示节奏不代表实际语音识别速度。
 
 **试试听写草稿。** 打开[在线演示](https://sh1rany.github.io/jarvis/demo/)，点 **Dictate → Insert sample**，把浮标采样间隔改成另一个数，再点 **Add to input**。文字会停在输入框里，等你手动发送。也可以直接丢弃草稿。演示使用虚构转写，麦克风保持关闭，编辑内容留在当前标签页。
@@ -31,7 +33,7 @@
 
 | 部分 | 用什么做的 | 负责什么 |
 | --- | --- | --- |
-| 语音引擎 | Python、MLX、Silero VAD、Whisper small、Breeze TTS 2 | 在本机听、转写和朗读，不按分钟收费 |
+| 语音引擎 | Python、MLX、Silero VAD、Whisper small、Breeze TTS 2、可选 Kokoro | 在本机听、转写和朗读，不按分钟收费 |
 | 网关 | Node.js、WebSocket | 调度每一轮对话，也是其他设备唯一能连的端口 |
 | 资料库 | SQLite FTS5、[QMD](https://github.com/tobi/qmd)、Qwen3-Embedding 0.6B | 按字和按意思找到对的文件 |
 | Wiki | Markdown、JSON、Gemini | 记住每门课、每个项目和每个人的现状 |
@@ -39,6 +41,8 @@
 | 干活 | Codex、Claude、Gemini 的命令行工具 | 在命令护栏后面做耗时的活 |
 
 ### 一句话的路径
+
+公开源码还支持可选的 [Kokoro 本机语音和首句预合成](docs/public-core.md#optional-local-speech)。听到半句话时可以先准备声音，只有最后确认的原句才能播出。切换窗口、取消请求或改口时会丢弃旧音频。下文的延迟和音质数据来自较早的语音配置，不能用来估算新引擎的对话速度。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/turn-dark.svg">
@@ -139,6 +143,7 @@ QMD 还提供重排模型。它加载要约 4.5 秒，所以没有放进语音�
 ```sh
 npm run demo           # 检索、选页、带核对的修订和命令护栏
 npm run demo:library   # 用两份虚构的同名计划验证版本检索
+npm run demo:lesson    # 更新一张课件，检查全文检索指向新页码
 npm test               # Node、浏览器音频、断句规则和文档读取
 npm run evaluate       # 对比关键词检索和三路合并排序
 ```

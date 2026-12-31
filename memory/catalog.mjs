@@ -12,9 +12,21 @@ export function refreshCatalog(db) {
         CREATE TRIGGER catalog_add AFTER INSERT ON chunks WHEN new.chunk_index=0 OR new.source_type LIKE 'mail%'
           BEGIN INSERT OR IGNORE INTO catalog_dirty VALUES(new.rowid); END;
         CREATE TRIGGER catalog_remove AFTER DELETE ON chunks WHEN old.chunk_index=0 OR old.source_type LIKE 'mail%'
-          BEGIN INSERT OR IGNORE INTO catalog_dirty VALUES(old.rowid); END;
-        CREATE TRIGGER catalog_change AFTER UPDATE ON chunks
-          BEGIN INSERT OR IGNORE INTO catalog_dirty VALUES(new.rowid); END;`);
+          BEGIN INSERT OR IGNORE INTO catalog_dirty VALUES(old.rowid); END;`);
+    }
+    // One migration, in the refresh transaction. Reconcile only the derived
+    // directory. Never delete chunks, change files or rebuild the body index.
+    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='catalog_change_v2'").get()) {
+      db.exec(`DROP TRIGGER IF EXISTS catalog_change;
+        CREATE TRIGGER catalog_change_v2 AFTER UPDATE ON chunks
+          WHEN old.chunk_index=0 OR new.chunk_index=0 OR old.source_type LIKE 'mail%' OR new.source_type LIKE 'mail%'
+          BEGIN INSERT INTO catalog_dirty(id) VALUES(old.rowid),(new.rowid) ON CONFLICT(id) DO NOTHING; END;
+        INSERT OR IGNORE INTO catalog_dirty
+          SELECT a.rowid FROM catalog_fts a LEFT JOIN chunks c ON c.rowid=a.rowid
+          WHERE c.id IS NULL OR (c.chunk_index<>0 AND c.source_type NOT LIKE 'mail%');
+        INSERT OR IGNORE INTO catalog_dirty
+          SELECT c.rowid FROM chunks c WHERE (c.chunk_index=0 OR c.source_type LIKE 'mail%')
+          AND NOT EXISTS (SELECT 1 FROM catalog_fts a WHERE a.rowid=c.rowid);`);
     }
     // A copy can have the only meaningful filename. Refresh the canonical
     // posting when a copy changes, even if no full-text chunk was inserted.
@@ -35,9 +47,9 @@ export function refreshCatalog(db) {
       ON d.content_sha=f.content_sha WHERE f.path=? AND f.content_sha<>'' AND d.status='dup'`);
     const put=db.prepare('INSERT OR REPLACE INTO catalog_fts(rowid,title,location,project,sender,body,kind) VALUES(?,?,?,?,?,?,?)');
     const del=db.prepare('DELETE FROM catalog_fts WHERE rowid=?');
-    for (const r of db.prepare(`SELECT d.id AS rid,c.title,c.source_path,c.project,c.source_type,c.meta_json,c.text
+    for (const r of db.prepare(`SELECT d.id AS rid,c.chunk_index,c.title,c.source_path,c.project,c.source_type,c.meta_json,c.text
       FROM catalog_dirty d LEFT JOIN chunks c ON c.rowid=d.id`).iterate()) {
-      if (!r.source_type) { del.run(r.rid); continue; }
+      if (!r.source_type || (r.chunk_index!==0 && !r.source_type.startsWith('mail'))) { del.run(r.rid); continue; }
       const mail=r.source_type.startsWith('mail');
       const meta=mail ? JSON.parse(r.meta_json||'{}') : {};
       const copies=aliases.all(r.source_path);
