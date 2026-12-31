@@ -11,6 +11,7 @@
   "scripts": {
     "demo": "node examples/demo.mjs",
     "demo:library": "node examples/library.mjs",
+    "demo:lesson": "node examples/lesson.mjs",
     "test": "node --test tests/*.test.* web/tools/*.test.mjs memory/*.test.mjs memory/wiki/*.test.mjs && node web/test-player.mjs && python3 -B voice/test_endpoint_policy.py && python3 -B -m unittest discover -s memory/tools",
     "test:voice": "python3 -B -m unittest discover -s voice && python3 -B voice/test_barge.py && python3 -B voice/test_pace.py",
     "evaluate": "node eval/examples.mjs",

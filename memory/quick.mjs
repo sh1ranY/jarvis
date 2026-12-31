@@ -24,8 +24,14 @@ export function quickRows(db, query, dated, limit, context, byPath=false) {
     if (!expr) return;
     if (table==='catalog_fts' && !mail) expr='- body : ('+expr+')';
     const weights=table==='catalog_fts'?'10,4,2,7,1,0':'0,9,4,2,0,1';
+    // A pre-migration catalog may contain stale rowids. Exclude them before
+    // the result cap. FTS5 can stop its rank scan once 100 live hits survive.
+    const filterDead=table==='catalog_fts';
     const sql=mail && latestRE.test(query) ? `SELECT c.rowid,0 AS cost FROM ${table} JOIN chunks c ON c.rowid=${table}.rowid
-      WHERE ${table} MATCH ? ORDER BY c.timestamp_ms DESC LIMIT 100` : `SELECT rowid,bm25(${table},${weights}) AS cost FROM ${table}
+      WHERE ${table} MATCH ? ORDER BY c.timestamp_ms DESC LIMIT 100` : filterDead ?
+      `SELECT rowid,rank AS cost FROM catalog_fts WHERE catalog_fts MATCH ?
+       AND rank MATCH 'bm25(${weights})' AND EXISTS (SELECT 1 FROM chunks c WHERE c.rowid=catalog_fts.rowid
+       AND (c.chunk_index=0 OR c.source_type LIKE 'mail%')) ORDER BY rank LIMIT 100` : `SELECT rowid,bm25(${table},${weights}) AS cost FROM ${table}
       WHERE ${table} MATCH ?
       ORDER BY cost LIMIT 100`;
     for (const {rowid,cost} of db.prepare(sql).all(expr)) {

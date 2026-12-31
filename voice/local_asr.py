@@ -202,6 +202,15 @@ def panel_result(keys, winner):
     return (winner if winner in picks else picks[0]),False
 
 
+def repeated_example(a,b):
+    # A fast pass can collapse the first pair of syllables in a spoken
+    # example selection. Never construct a transcript or change the number.
+    return (re.fullmatch(r'[事试](?:编号|学号)[1-9][0-9]{0,2}',a) is not None
+            and b=='试试'+a[1:])
+
+def _example_form(text):
+    return re.fullmatch(r'(?:[试事]|试试)(?:编号|学号)[ ]*(?:[1-9][0-9]{0,2}|[一二三四五六七八九十百零]{1,5})[。.]?',text.strip()) is not None
+
 def need_whisper(fast, apple):
     a, b = signature(fast), signature(apple)
     if not a or not b:
@@ -210,7 +219,8 @@ def need_whisper(fast, apple):
         return bool(_CRITICAL.search(a) and action_key(fast)!=action_key(apple))
     # Running a third decoder for every ordinary Mandarin content word costs a
     # full model pass. Reserve it for code-switching, high stakes or severe disagreement.
-    return bool(_CUE.search(a) or _CUE.search(b) or _TECH.search(fast) or _TECH.search(apple) or
+    return bool((repeated_example(a,b) and _example_form(fast) and _example_form(apple))
+                or _CUE.search(a) or _CUE.search(b) or _TECH.search(fast) or _TECH.search(apple) or
                 _CRITICAL.search(a) or _CRITICAL.search(b) or similar(a, b) < .50)
 
 
@@ -259,6 +269,11 @@ def select_result(fast, apple, mlx, glossary=()):
     if not values:
         return Decision('', 'none')
     keys = {k: signature(v) for k,v in values.items()}
+    # Only the same whole selection from both independent decoders can
+    # resolve this disagreement. The active lesson still checks its scope.
+    if (repeated_example(keys.get('sensevoice',''),keys.get('apple',''))
+            and (keys.get('mlx')!=keys['apple'] or not all(_example_form(x) for x in values.values()))):
+        return Decision(values['sensevoice'],'sensevoice',True)
     terms = {t.lower() for w in glossary for t in _TERM.findall(w) if len(t)>=3}
     # 词表中的中文专业名词也可作为证据，但只用于互相支持的问题转写，
     # 不能改动项目号、指令、对象、否定或数字。
@@ -288,7 +303,16 @@ def select_result(fast, apple, mlx, glossary=()):
             bonus += .08
         return matches * .52 + similarity + bonus
     winner = max(values, key=merits)
-    dangerous = any(_CRITICAL.search(a) for a in keys.values())
+    # “算一下 / 单个电阻” can look like a purchase after tokenization.
+    # Check for this boundary only in a complete R-C exercise. Never
+    # change the transcript, bypass a real request or relax any other veto.
+    def action_risk(s):
+        if (re.fullmatch(r'(?:请|帮我|请帮我)?算1下单个电[阻容](?:和|与)单个电[阻容](?:理想)?串联'
+                         r'(?:电[容阻](?:为|是)?[0-9]{1,6}(?:千?欧姆?|[威微纳毫皮]法拉?)){2}'
+                         r'(?:的)?时间[常长]数(?:是|为)?多少毫秒',s)):
+            s=s.replace('算1下单个','算单个',1)
+        return bool(_CRITICAL.search(s))
+    dangerous = any(action_risk(a) for a in keys.values())
     # Treat two explicit but contradictory course names as a conflict.
     # A number heard without its subject prefix is insufficient to infer a course.
     courses = {tuple(_CODE_TOKEN.findall(course_codes(v).lower())) for v in values.values()}
@@ -310,15 +334,29 @@ def select_result(fast, apple, mlx, glossary=()):
         normalized={k:signature(task_label(v)) for k,v in values.items()}
         if len(set(normalized.values()))==1:
             keys=normalized
+    # A short question at the end of a request to write a notice is easy to
+    # miss. Only two *complete* transcripts with the same literal prefix and
+    # a tightly bounded phonetic discrepancy qualify. Keep the original
+    # conflict flag. At most the isolated, text-only writer can answer.
+    chosen=keys[winner]
+    if (conflict and 10<=len(chosen)<=70 and re.search(r'(?:纸条|告示|提示牌|留言).{0,16}提醒大家',chosen)
+            and chosen.endswith(('杂血','杂写','咋血','咋鞋','咱写'))
+            and all(not (_FOREIGN.match(v) or _SHOW.search(v) or _HIDE.search(v) or _DENY.search(v)
+                    or _REPORT.search(v) or re.search(r'发|发送|替|语音|转告|委托|播放|删|定时|日程|约|安排|提醒我|[0-9a-z]',v))
+                    and similar(chosen,v)>=.73 for v in keys.values())):
+        literal=next((k for k,v in keys.items() if v==chosen[:-2]+'咋写'),None)
+        if literal is not None:winner=literal
     winner,unclear=panel_result(keys,winner)
     return Decision(values[winner], winner, conflict or unclear)
 
 
 class InstalledSpeech:
     """Single serial worker, one request at a time. Failure never downloads assets or stalls ASR."""
-    def __init__(self, binary=None, timeout=1.2, cooldown=90.0):
+    def __init__(self, binary=None, timeout=1.2, cooldown=90.0, *, args=(), boot=None):
         self.binary = Path(binary or Path(__file__).resolve().parent / 'bin/apple_listen')
         self.timeout = timeout
+        self.args = tuple(args)
+        self.boot = boot or timeout
         self.cooldown = cooldown
         self.failed_until = 0.0
         self._pending = threading.Lock()
@@ -357,9 +395,9 @@ class InstalledSpeech:
 
     def _request(self, samples):
         try:
-            deadline = monotonic()+self.timeout
+            deadline = monotonic()+(self.boot if self._process is None else self.timeout)
             if self._process is None:
-                self._process = subprocess.Popen([str(self.binary)], stdin=subprocess.PIPE,
+                self._process = subprocess.Popen([str(self.binary),*self.args], stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0, close_fds=True)
                 if self._line(deadline).get('text') != 'ready':
                     raise ValueError('unavailable')

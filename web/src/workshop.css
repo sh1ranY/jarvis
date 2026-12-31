@@ -1,0 +1,111 @@
+.app[data-board="1"] .ws-launch { display: none; }
+.ws-launch {
+  min-height: var(--control);
+  padding: 0 12px;
+  font-size: var(--f13);
+  font-weight: var(--w500);
+  color: var(--you);
+  border-radius: var(--r999);
+}
+.ws-launch:hover { background: var(--bg-2); }
+dialog.workshop {
+  --land: var(--card);
+  --road: var(--line-strong);
+  --path: var(--you);
+  --accent: var(--jarvis);
+  --block: color-mix(in srgb,var(--text-3) 22%,var(--card));
+  --leaf: color-mix(in srgb,#708d62 75%,var(--card));
+  --water: color-mix(in srgb,var(--you) 30%,var(--card));
+  --muted: var(--text-3);
+  color: var(--text);
+  background: transparent;
+  position: fixed;
+  margin: auto;
+  width: min(780px,calc(100vw - 36px),max(540px,100dvh - 80px));
+  height: fit-content;
+  max-height: calc(100dvh - 44px);
+  border-radius: 26px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 26px 86px -18px rgb(0 0 0 / 32%);
+  text-align: left;
+  font: 15px/1.48 var(--sans);
+  -webkit-app-region: no-drag;
+}
+.workshop::backdrop {
+  background-color: rgb(19 24 27 / 34%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.ws-paper { background: var(--bg); padding: 20px 30px 26px; }
+.ws-bar,.ws-caption,.ws-explain,.ws-options,.ws-steps {display:flex; align-items:center; gap:10px;}
+.ws-bar,.ws-caption,.ws-explain {justify-content:space-between;}
+.ws-bar [role="group"] {display:flex; gap:3px; border:1px solid var(--line); background:var(--bg-2); border-radius:var(--r999); padding:3px;}
+.workshop button {
+  font-size: var(--f13);
+  line-height: 1.25;
+  font-weight: var(--w500);
+  min-height: 36px;
+  border-radius: var(--r999);
+  padding: 5px 16px;
+  color: var(--text-2);
+  transition: color .16s, background-color .16s;
+}
+.workshop button:hover {background:var(--line); color:var(--text);}
+.ws-bar button[aria-pressed="true"] { background:var(--card); color: var(--text); box-shadow:var(--shadow); }
+.ws-bar .ws-close {font: 22px/1 var(--sans); width:36px; padding:0; background:var(--bg-2);}
+.ws-meta { color:var(--you);font-size:var(--f12);font-weight:var(--w600);letter-spacing:.065em; margin:20px 0 6px; }
+.workshop h2 {font:500 clamp(24px,3.2vw,34px)/1.16 var(--serif); letter-spacing:-.025em; margin:0 0 18px;}
+.ws-figure { aspect-ratio:16/9; background:var(--card); border:1px solid var(--line); border-radius:18px; overflow:hidden; }
+.ws-figure svg {width:100%;height:100%; display:block;}
+.ws-draggable { cursor:ew-resize;touch-action:pan-y; }
+.ws-caption {font-variant-numeric: tabular-nums; margin-top:16px; color:var(--text-2);font-size:var(--f13);}
+.ws-number { color:var(--jarvis); }
+.workshop strong {font-size:var(--f17);font-weight:var(--w500);color:var(--text);}
+.workshop p {color:var(--text-2);margin:0;line-height:1.55;}
+.ws-explain { margin-top:12px;gap:20px; }
+.ws-explain p {max-width:56ch;}
+.ws-explain strong+p {margin-top:4px;}
+.ws-explain button {flex-shrink:0; color:var(--card);background:var(--you);min-width:64px;}
+.ws-explain button:hover { background:color-mix(in srgb,var(--you) 85%,var(--text)); color:var(--card); }
+.ws-slider {margin:2px 0 0; padding:0; width:100%; accent-color:var(--you); background:none;cursor:pointer;}
+.ws-options,.ws-steps { margin:14px 0;gap:8px; flex-wrap:wrap;}
+.ws-options button,.ws-steps button {background:var(--bg-2);font-variant-numeric:tabular-nums; }
+.ws-options button[aria-pressed="true"],.ws-steps button[aria-pressed="true"] {background:var(--you);color:var(--card);}
+.ws-options button:last-of-type {color:var(--you);background:transparent;margin-left:auto;}
+.ws-steps button {flex:1;white-space:nowrap;}
+.workshop .ws-question {color:var(--text); margin:16px 0 0;}
+.workshop .ws-feedback { min-height:3em;font-size:var(--f13); }
+@media (prefers-reduced-motion: no-preference) {
+  .workshop[open] {animation:ws-open .27s cubic-bezier(.2,.75,.25,1);}
+  .ws-curve,.lesson-route {stroke-dasharray:1; animation:ws-trace .58s cubic-bezier(.3,.3,.4,1) both;}
+  @keyframes ws-open {from {transform:translateY(10px) scale(.99);opacity:0;} to {transform:none;opacity:1;}}
+  @keyframes ws-trace {from {stroke-dashoffset:1;} to {stroke-dashoffset:0;}}
+}
+@media (max-width:600px) {
+  dialog.workshop {width:calc(100vw - 16px);max-height:calc(100dvh - 32px);border-radius:20px;}
+  .ws-paper {padding:15px 14px 20px;}
+  .workshop button {padding:6px 11px;min-height:39px;}
+  .ws-bar .ws-close {width:39px;}
+  .ws-steps,.ws-options {gap:5px;}
+  .ws-figure {border-radius:12px;}
+  .ws-figure text {font-size:23px;}
+  .ws-figure .ws-draggable text[paint-order] {font-size:27px;}
+  .ws-explain {gap:9px;}
+  .ws-launch { padding:0 7px; }
+}
+@media (max-width:365px) {
+  .workshop button {padding:6px 8px;}
+  .ws-options button:last-of-type {margin-left:0;}
+  .ws-steps button {font-size:12px;}
+}
+
+
+@media (min-width:601px) and (max-height:735px) {
+  .ws-paper { padding:14px 22px; }
+  .workshop h2 { font-size:24px; margin:0 0 12px; }
+  .ws-meta { margin:10px 0 5px; }
+  .workshop .ws-question { margin:10px 0 0; }
+  .ws-steps, .ws-options { margin:10px 0; }
+  .ws-figure { max-width: min(100%,68dvh); margin:0 auto; }
+}

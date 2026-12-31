@@ -2,6 +2,7 @@
 // gateway: /api requests and the realtime socket are answered here.
 import {atlasMock,snapshot} from './atlas.mjs'
 import {wikiMock} from './wiki.mjs'
+import {exampleView} from '../src/workshopView.ts'
 import {samples,sampleFor} from '../src/sampleRequests.ts'
 
 const NOW=Date.parse('2026-06-14T14:20:00Z'),H=3600e3,D=24*H
@@ -171,6 +172,11 @@ window.WebSocket=class {
     if (m.t==='task') return sampleJob(m)
     if (m.t==='card'&&Object.hasOwn(cards,m.type)) setTimeout(()=>emit(card(cards[m.type])),0)
     if (m.t==='text') {
+      const example=exampleView(m.text)
+      if(example) {
+        window.dispatchEvent(new CustomEvent('jarvis:example',{detail:example}))
+        return
+      }
       const id='t'+turn++,key=sampleFor(m.text)
       if (key) return preview(key,id,m.text,170)
       const reply='This demo uses sample data. Try typing messages, history, sources, today, deadlines, study, attention, jobs or map.'
@@ -189,6 +195,7 @@ const wait=setInterval(()=>{
   clearInterval(wait)
   emit({t:'settings',settings})
   const key=query.get('scene')
+  if (exampleView(key)) return emit(st('standby'))
   if (key==='preview') {
     emit(mic)
     emit(st('listening'))

@@ -9,72 +9,7 @@ import {asksMail} from './terms.mjs';
 import {compareIndicators} from './course-contrast.mjs';
 import {excerpts} from './passages.mjs';
 
-const common=[
-  '状态转换|状态转移|state transition','守卫条件|守卫|guard condition|guard','泳道|swimlane',
-  '风险管理|risk management','风险分析|risk analysis','冲刺|sprint','待办列表|backlog',
-  '测试用例|test case','分支覆盖|branch coverage','语句覆盖|statement coverage',
-  '基数|cardinality','数据库触发器|触发器|trigger|triggers','存储过程|stored procedure',
-  '无损连接|lossless join|lossless decomposition','公理|axiom','巴斯科德范式|bcnf|boyce codd',
-  '相关子查询|correlated subquery|correlated subqueries','嵌套查询|nested quer',
-  '平衡树|多路平衡树|b tree|b plus tree','预写日志|先写日志|write ahead log|wal',
-  '影子分页|shadow paging','连接算法|join algorithm','死锁检测|deadlock detection',
-  '有界输入有界输出|bibo|bounded input bounded output','卷积积分|convolution integral',
-  '吉布斯|吉布斯现象|gibbs','帕塞瓦尔|帕斯瓦尔|parseval','零阶保持器|zero order hold|zoh',
-  '初值定理|初始值定理|initial value theorem','终值定理|final value theorem','零极点图|极零图|pole zero',
-  '离散时间傅里叶变换|dtft|discrete time fourier transform','离散傅里叶变换|dft|discrete fourier transform',
-  '循环卷积|circular convolution','双线性变换|bilinear transform|tustin','重建|reconstruction',
-  '需求分析|需求工程|requirements engineering|requirements analysis',
-  '功能需求|functional requirement','非功能需求|非功能性需求|non functional requirement|nonfunctional requirement',
-  '用户故事|user story|user stories','需求规格|requirements specification|srs',
-  '统一建模语言|uml','用例图|用例|use case','参与者|执行者|actor','前置条件|precondition',
-  '后置条件|postcondition','状态机|状态图|state machine|statechart|state diagram',
-  '类图|class diagram','顺序图|时序图|序列图|sequence diagram','活动图|activity diagram',
-  '聚合|aggregation','组合关系|组合|composition','关联|association','多重性|多重度|multiplicity',
-  '泛化|generalisation|generalization','继承|inheritance','封装|encapsulation','多态|polymorphism',
-  '瀑布模型|瀑布|waterfall','敏捷开发|敏捷|agile','迭代模型|iterative','螺旋模型|spiral',
-  '测试驱动开发|tdd|test driven','白盒|white box','黑盒|black box','单元测试|unit testing|unit test',
-  '集成测试|integration testing','回归测试|regression testing|regression test','验收测试|acceptance testing',
-  '边界值|boundary value','等价类|等价划分|equivalence partitioning|equivalence class',
-  '覆盖率|coverage','耦合|coupling','内聚|cohesion','抽象|abstraction','设计模式|design pattern',
-  '彼得里网|佩特里网|petri net','可达性|reachability','版本控制|version control','维护|maintenance',
-  '关系代数|relational algebra','主键|primary key','外键|foreign key','候选键|candidate key',
-  '实体关系|实体联系|entity relationship|er diagram','参照完整性|referential integrity',
-  '数据库模式|schema','规范化|范式|正规化|normalisation|normalization|normal form',
-  '函数依赖|functional dependenc','传递依赖|transitive dependenc','分解|decomposition',
-  '索引|index|indices','视图|view','连接查询|联接|join','左连接|左外连接|left outer join|left join',
-  '外连接|outer join','内连接|inner join','自然连接|natural join','半连接|semijoin|semi join',
-  '子查询|subquer','聚合函数|aggregate function','分组|group by','空值|null',
-  '事务|transaction','隔离级别|isolation level','原子性|atomicity','一致性|consistency',
-  '持久性|durability','并发控制|concurrency control','可串行化|可串行性|serializability|serialisability|serializable|serialisable',
-  '脏读|dirty read','丢失更新|更新丢失|lost update','不可重复读|non repeatable read','幻读|phantom',
-  '两阶段锁|两段锁|two phase locking|2pl','死锁|deadlock','锁定|加锁|locking','排他锁|exclusive lock',
-  '时间戳|timestamp','回滚|回退|rollback|roll back','检查点|checkpoint','恢复|recovery',
-  '日志|logging|log file','两阶段提交|二阶段提交|two phase commit|2pc','分布式|distributed',
-  '分片|fragmentation|sharding','复制|replication','查询优化|query optimisation|query optimization',
-  '离散时间|discrete time','连续时间|continuous time','脉冲响应|冲激响应|impulse response',
-  '单位阶跃|unit step','单位冲激|单位脉冲|unit impulse|dirac delta',
-  '周期信号|periodic signal','能量信号|energy signal','功率信号|power signal',
-  '线性时不变|lti|linear time invariant','时不变|时不变性|time invariant|time invariance',
-  '因果性|因果|causal','稳定性|稳定|stability|stable|bibo','线性性|线性|linearity|linear',
-  '卷积|convolution','相关函数|correlation','傅里叶级数|傅立叶级数|fourier series',
-  '傅里叶变换|傅立叶变换|fourier transform|ctft|dtft','傅里叶|傅立叶|fourier',
-  '拉普拉斯|拉氏变换|laplace','z变换|z transform','逆变换|inverse transform',
-  '收敛域|收敛区间|region of convergence|roc','差分方程|difference equation','微分方程|differential equation',
-  '零点|zero','极点|pole','传递函数|transfer function','频率响应|频响|frequency response',
-  '频谱|spectrum|spectra','时域|time domain','频域|frequency domain','相位|phase',
-  '采样定理|抽样定理|sampling theorem','采样|抽样|sampling','奈奎斯特|奈氏|nyquist','混叠|频谱混叠|aliasing',
-  '滤波器|filter','低通|low pass','高通|high pass','带通|band pass','截止频率|cutoff frequency|cut off frequency',
-  '带宽|bandwidth','幅度调制|调幅|amplitude modulation','调频|frequency modulation',
-  '调制|modulation','解调|demodulation','信噪比|snr|signal to noise','误码率|bit error rate',
-  '微处理器|microprocessor','时钟|clock','触发器|flip flop','状态寄存器|status register',
-  '布尔代数|boolean algebra','卡诺图|karnaugh map|k map','组合逻辑|combinational logic',
-  '时序逻辑|sequential logic','中断|interrupt','存储器|memory','汇编|assembly',
-  '微控制器|单片机|microcontroller','串行|serial','闭环|closed loop','开环|open loop',
-  '反馈|feedback','稳态误差|steady state error','根轨迹|root locus','波特图|伯德图|bode',
-  '增益裕度|gain margin','相位裕度|phase margin','阻尼比|damping ratio',
-  '超调量|overshoot','调节时间|settling time','状态空间|state space','可控性|controllability',
-  '可观性|可观测性|observability','比例积分微分|pid'
-].map(line=>line.split('|'));
+import {common} from './course-glossary.mjs';
 
 const collapse=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[^a-z0-9一-龥]+/g,'');
 const safe=s=>/^[a-z0-9一-龥][a-z0-9 一-龥]{1,48}$/.test(s);
@@ -358,7 +293,7 @@ export function academicOrder(db,q,context,rows,scoped,semantic=[]) {
     combined.push({...h,row:h?.row||d.row,score,preferred:ids.slice(0,5)});
     prior.delete(path);
   }
-  for (const {h,i} of prior.values()) {
+  for (const [path,{h,i}] of prior) {
     if (!courseMaterial(h.row)&&!scoped) continue;
     const score=h.preferred?.length ? (explicit?.26:0)+lexWeight*(.55*Math.min(1,h.score/max)+.44/(1+i*.25)):.12/(1+i);
     combined.push({...h,score});

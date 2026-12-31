@@ -7,6 +7,9 @@ import {askToRepeat,yieldWithReason,callsOut,continuation,referredAssistant,spea
 import {shift,intent,updateInquiry,interactionQuestion,utteranceFrame,overlap} from './speech-focus.mjs';
 import {discourse,activeClarification} from './speech-context.mjs';
 import {speechControl,clearAside} from './speech-control.mjs';
+import {privateRemark,citedQuestion,personalStory,inPerson,performing,asksAbout} from './question-shape.mjs';
+import {abandoned,asideStatement,reporting,prohibitedView,spokenElsewhere} from './utterance-scope.mjs';
+import {otherAudience,linkedText} from './next-utterance.mjs';
 import {LocalDirection} from './local-direction.mjs';
 import { follows, isEcho } from './addressing.mjs';
 import {parsePanelCommand} from './card-commands.mjs';
@@ -30,6 +33,16 @@ const sideCall=/^(?:(?:嘿|hey|he|hi|嗨|好(?:的)?|okay|ok|嘿e)?(?:sir{1,2}i|
 const callContext=/^(?:喂|你好|哈喽|hello|hi)?(?:嗯|嗯嗯|yes|yeah|ok|okay)?(?:能听[得见到]你|我(?:这边)?(?:现在)?(?:能|可以)听到你|你(?:那边|把).{0,8}(?:麦|摄像头|听得见)|(?:i|we)(?:can|cant|cannot)hearyou|canyou(?:guys)?(?:hear|see)me|youre(?:on)?mute|letmesharemy(?:screen|slides))|(?:你的麦(?:克风)?(?:没开|没声|有回音|静音)|我这边共享一下|那我.{0,10}(?:负责|来改).{0,12}你(?:来|去|就|把|负责)|你.{0,10}我来(?:改|负责|提交|合并))/;
 const aside=/^(?:嘶|唉|哎呀|啧|我去|奇怪|天呐|怎么又|真是|真服了|糟糕|完蛋).{0,20}(?:怎么又|怎么还|又报|又没|忘了|真烦|卡死了|不对劲|来不及|出错了|弄哪去了|放哪了)/;
 const awayContext = /(?:与会|(?:先|你|别).{0,18}(?:一起(?:吃|点|去|打|订)|该吃饭|点菜|吃饭了|鞋子|拖鞋|收拾桌|去洗手|去接我|关门|开门|帮我拿)|(?:挂了?电话|老地方见|你到哪|咱俩|待会见|我这就来|你过来|来我这|找你去|你来接|你把车|我在路上)|^大家(?:能|听|看|好|先|我们)|^各位|给你打回|我这边.{0,6}(?:信号|吵)|(?:你先|你去|帮我|赶紧|先去).{0,5}(?:洗手|吃饭|洗澡|换衣服|上车|拿快递)|(?:把|给).{0,4}(?:手机|电脑|麦克风)(?:静音|关了)|(?:这杯|麻烦|来一杯|我要一杯).{0,8}(?:去冰|少冰|半糖|打包)|(?:麻烦|请)(?:您|你)?(?:让一下|靠边|扫码|结账))/;
+// This mask is only for the nearby-person heuristic. A literal door, notebook,
+// glass or piece of furniture still counts. Keep the real transcript and every
+// permission, negation and address check untouched.
+const digitalNoun=/(?:[这那哪几一二两三四五六七八九十多每各]门(?:专业|选修|公共|必修)?课|[入热]门(?:课|教程|资料|讲义|视频)|桌面|窗[口体格]|[弹浮]窗|笔记(?!本|簿)|笔刷|画笔|书签|电子书|说明书|文书|书库|图书馆|读书(?:进度|记录|清单)|(?:数据|安装|压缩|软件|资源|代码|表情|工具|依赖|课件)包|充电(?:原理|方程|演示|动[画效]|曲线|过程图|示意图)|水印|水平[线轴]|流水[账线]|幻灯片)/g;
+const handoff=/(?:帮我|给我|顺手|麻烦你|能不能|你去).{0,19}(?:门|灯|窗[户口]|杯|书签|纸巾|笔记本|快递|纸|钥匙|书|桌|水|伞|饭|奶茶|外卖|包|笔|充电器).{0,4}(?:递给|拿给|递过|拿过|搬过|带过|拿来|带来|递来|关上|捎过|端过|提过|倒进)/;
+function physicalContext(t) {
+ if(!/(?:开|关|放|调出|显示|搜索|调取|访问|加载|下载|查|切到|切换|跳转|运行|绘制|演示|讲解|看一下|截取)/.test(t)
+    || /递给|拿来|带过来|帮我带|帮我买|搬|捎|倒水|插上|拔掉|来一杯/.test(t))return t;
+ return t.replace(digitalNoun,x=>'项'.repeat(x.length));
+}
 const side = /(?:我(?:是?正在|是?在|现在(?:在|得|正)?|这会儿?|先|要|得|得先|正要)?(?:接(?:个|一下|下)?电话|打(?:个|下|一下)?电话|开会|和.{1,6}(?:聊|说话)|跟.{1,6}(?:说话|聊天|讲话|说事))|不是(?:在)?(?:跟|对|和)你(?:说|讲|聊)|别插[嘴话]|一会儿再(?:跟你)?(?:说|聊)|听得[见到]我(?:说话)?吗|你那边.{0,5}(?:听|信号|能|好)|(?:帮我|帮忙|麻烦你|给我|顺手|麻烦|你去|能不能).{0,6}(?:递|拿|带|买|倒|取|捎|关|开|搬|放).{0,12}(?:杯|水|纸巾|桌|门|灯|窗|包|书|饭|外卖|奶茶|筷|盐|笔|钥匙|快递|充电|过来|一下给我)|(?:进来|门口|下楼|楼下|到了没|一起去|吃饭了吗|吃什么|你先吃|等我下|给你开门|一会[儿]?就到|先去吃|回宿舍|去哪吃|去哪儿吃|去吃饭|几点走|到家了吗|先挂了|先挂啦|我挂了|你先走|我马上来|路上小心|能听见吗|能听到吗|帮我接一下|微信上说|我给你发过去|记得带上|你到哪了))/;
 const feedback = /^(?:[嗯恩摁哦噢喔啊呃额唔哼哈呵嘿咳]|对[的啊]?|是的?|没错|好[的啊吧嘞]?|行[啊吧]?|了解|知道啦?|明白了?|原来如此|有道理|继续听着|我在听|收到|可以|ok(?:ay)?|h*m+|uh+|um+|yep|yeah|right|sure|gotit|mhm|uhhuh|thanks?)/;
 function backchannel(s) {
@@ -133,6 +146,13 @@ const knowledgeTopic=/(?:向量(?:化|切分|分割|分块|检索|模型|索引|
 function choice(action,by,extra={}) {
   return {action,by,mine:action==='wait'?null:['accept','stop'].includes(action),ms:0,...extra};
 }
+// A speaker + speech verb frames what follows as reported speech. A
+// specific question about the report can still go through the normal rules.
+function quotation(t){
+ const m=t.match(/^.{0,16}?(?:老师|同学|别人|他|她|教授|舍友|室友|队长|同事|大爷|学生|师傅|朋友|陌生人|同桌|主持人|讲师|教练|有人|听到|听见|听着|旁边的人|后面的人).{0,12}?(?:嘀咕|念叨|喊(?:了)?(?:一嗓子|一声|话)?|反问|问我们|告诉大家|对我说|对大家说|对着.{0,5}说|冲我说|大声说|讲了一句|说了句)(?:了|着|我们|大家|说|道){0,3}(.{0,65})$/)
+ if(!m||/(?:为什么|为啥|怎么|如何|什么叫|听不懂|听不清|听不到|是不是|能不能|谁|解释|没听见|能否|帮我|告诉我|有没有|讲一讲|讲讲)/.test(t.slice(0,t.length-m[1].length)))return false
+ return !/(?:你觉得|你能|你看|你认为|贾维斯|对吗|对不对|真的吗|靠谱吗|什么意思|这是什么意思|怎么办|该怎么|我要怎么|怎么理解|我该|我想知道|我想问|能解释|如何理解|你说呢|是真的吗|我没听懂|怎么回答|这样可以吗)/.test(m[1])
+}
 export function decideTurn(q) {
   const t=norm(q.text);
   if (t.length>1800 || (q.depth||0)>3) return choice('ignore','转写异常');
@@ -161,10 +181,71 @@ export function decideTurn(q) {
   }
   // 硬性静默、外部录音、回声、转述和分句判断在先。精确面板语法与
   // 当前对话的试听确认无需再交给脱离上下文的分类器投票。
+  const audience=!named&&otherAudience(t);
+  if(audience)return choice('away',audience,{deterministic:true});
+  if(!named && !busy && (inPerson(t)||citedQuestion(t)||performing(t))){
+    // Only an explicit, unquoted form of address transfers the floor.
+    // An ambiguous name or a quotation merely skips this utterance.
+    const addressed=vocative.test(leadText)&&!quote.test(t)&&!citedQuestion(t)&&!performing(t)&&inPerson(t)
+    return choice(addressed?'away':'ignore',addressed?'句首在称呼旁人':'当面交谈或转述',{deterministic:true})
+  }
+  // A complete "they invited me ... how do I decline?" is different from
+  // repeating what they said. Only the tool-free local engine can attest this.
+  const adviceHere=q.guidance && q.advice && !q.localCommand && q.dialogueOpen && q.engaged && !busy &&
+     !q.away && (!q.uncertain||q.wordingProof) && !control && !mentioned && !retold.test(t) &&
+     !sideCall.test(t) && !radio.test(t) && !callContext.test(t) && !awayContext.test(t) &&
+     !abandoned(body) && !protectedAction.test(body)
+  const invited=adviceHere && q.advice==='phrasing' && (personalStory(t) ||
+     /^(?:我[的那]?)?(?:同学|朋友|室友|舍友|同桌|组员)(?:总是?|一直|老是?|每次|每天|半夜|吐槽|抱怨).{1,17}(?:我想|想提前|想先|我该|我应该|我怎么|怎么开口).{1,14}(?:说啥好|说什么好|才礼貌|不伤.{1,6}|才得体)$/.test(t)
+     && !/你|您|他说|她说|让我|告诉我|问|台词|电话|提出|找他|帮他/.test(t))
+  // A third person's reported instruction can itself contain a route,
+  // action verb or assistant name. Preserve a subsequent question to us.
+  if(q.householdAside&&!named&&!busy&&!control&&!q.localCommand)return choice('ignore','当面交谈或转述',{deterministic:true})
+  // A teammate's submitted report is an object in the question, never a
+  // request to submit. Only the speech-only reply can use this evidence.
+  const questionSubject=q.guidance===true && q.advice==='phrasing' ?
+    t.replace(/^(队友|组员|搭档|同学)提交的(报告|稿件|初稿|草稿)(?=里|有|中|没|漏)/,'$1的$2') : t
+  const own=q.ownFollowup && !named && !busy && !q.away && !q.localCommand && !q.uncertain &&
+    q.dialogueOpen && q.engaged && !control && !mentioned && !retold.test(t) && !sideCall.test(t) &&
+    !radio.test(t) && !callContext.test(t) && !awayContext.test(t) && !protectedAction.test(questionSubject)
+  if(own)return choice('accept','问的是这件事',{deterministic:true,inquiryOnly:true})
+  const secondRequest=adviceHere && asksAbout(t)===q.advice
+  if(!named && !secondRequest && (reporting(t)||!invited && quotation(t)))return choice('ignore','话里引用了另一位说话者',{deterministic:true})
+  if(!named && !q.away && !busy && !invited && !secondRequest && spokenElsewhere(q.text))
+    return choice('ignore','话里招呼了其他人',{deterministic:true})
+  const reported=/^.{0,11}(?:同学|同事|室友|老师|助教|学长|学姐|班长|师兄|师姐|朋友|队友|同桌|教授|导师|辅导员|他们|她们|旁边的人).{0,9}(?:(?:提醒|通知|转告|叮嘱|嘱咐|告诉|喊|叫|要求)(?:过|了)?(?:我|咱们|大家|我们|他|她|你)|(?:发(?:了|过)?(?:语音|消息|信息)|跟我|对我|当时)说)/.test(t);
+  if(adviceHere)return choice('accept','完整的口头请教',{deterministic:true})
+  if(!named && reported && !/(?:你觉得|你能|你帮|你看|你认为|贾维斯你|对吗|对不对|真的吗|靠谱吗|为什么|什么意思|怎么办|该怎么|我要怎么|怎么理解|我该|我想知道|能解释|如何理解)/.test(t))
+    return choice('ignore','在转述他人的话',{deterministic:true});
   if(!named && retold.test(t))return choice('ignore','向旁人转述指令',{deterministic:true});
+  if(!q.away && !mentioned && !quote.test(t) && prohibitedView(body))
+    return choice('stop','明确要求不要打开或切换界面',{deterministic:true})
+  // A completed withdrawal is a veto even if the ASR engines disagree.
+  // It owns no earlier action and cannot close an existing window.
+  if(!q.away && !mentioned && !quote.test(t) && abandoned(body))
+    return choice('stop','收回刚才的要求',{deterministic:true,withdraw:true})
+  if(!named && !q.awaiting && !q.named && !q.afterName && (asideStatement(t) || (!q.localCommand && !q.advice && !busy && privateRemark(t))))
+    return choice('ignore','转述或自语',{deterministic:true})
+  // An explicit change of mind at the end withdraws the whole command.
+  // Do not extract any tool request from the rejected prefix.
+  if(!q.away && !mentioned && !quote.test(t) &&
+     /(?:打开|调出|帮我放|查下|查一下|设个|拉出来|播放|开一下|展示|演示|点击|翻到).{1,45}(?:(?:算了|不对|等等|还是|哎呀|刚才那个|慢着|现在|诶)?(?:先别|别执行|不用了|取消吧|我不去了|撤回|作废|不出门了|不看了|别放了|别设了|不打开了))(?:吧|了|啦|啊|先|我等会儿?再[做看学]|我一会儿?再[做看学]){0,3}$/.test(t))
+      return choice('stop','收回刚才的要求',{deterministic:true})
+  if(!named && /(?:你手机(?:上|里|的)|你电脑(?:上|里|的)|你手里|投影上).{0,25}(?:咱们|我抄|班里|你那|你再|你哪|递给我|你手里|你一会)/.test(t))
+      return choice('ignore','旁人设备上的内容',{deterministic:true})
   if(!q.away && !busy && !q.uncertain && (named || q.first || q.afterName || q.dialogueOpen)
       && !mentioned && updateInquiry(body))
     return choice('accept','追问新增资料如何判断',{returning:!!named,deterministic:true});
+  // “不要播放音乐”是一句完整否定。通用打断规则会误把剩余的“音乐”送进对话。
+  if(!q.away && !q.apps?.length && !q.appsNew && !q.uncertain && (named || q.first || q.afterName || q.dialogueOpen) &&
+      /^(?:请)?(?:你)?(?:先)?(?:别|不要|不用|不必)(?:再)?(?:打开播放器(?:音乐)?|(?:用播放器(?:音乐)?)?(?:播放|放)(?:一首|首|点)?(?:音乐|歌|歌曲)|暂停音乐)(?:了|吧)?$/.test(body))
+    return choice('stop','取消音乐操作',{deterministic:true});
+  if(q.directed && q.localCommand && !q.uncertain && !mentioned && !quote.test(t) &&
+       !callsOut(t) && !sideCall.test(t) && !isEcho(q.text,q.saying))
+    return choice('accept','本机双路确认的明确请求',{deterministic:true});
+  if(q.musicRequest && q.localCommand && !q.uncertain && !q.away && !q.apps?.length && !q.appsNew &&
+      !mentioned && !quote.test(t) && !callsOut(t) && !sideCall.test(t) && !isEcho(q.text,q.saying))
+    return choice('accept','明确播放器音乐指令',{deterministic:true});
   if(panel && (named || !q.away && (fresh || q.afterName || q.dialogueOpen || q.localCommand)))
     return choice('accept','明确的本机面板指令',{returning:!!named,deterministic:true});
   // 始终先执行通话、回声和静默门控。仅在正在等对方指令时，
@@ -177,11 +258,28 @@ export function decideTurn(q) {
     return choice('accept','确认助手正在听',{returning:!!named,deterministic:true});
   if(fresh && !q.away && !mentioned && !protectedAction.test(body) && askToRepeat(body))
     return choice('accept','明确要求重听',{returning:!!named});
+  // Only a fully parsed, local advice turn may use a role as the
+  // third-person subject. "老师讲太快" describes a situation, while
+  // "老师你讲太快" addresses someone else. Keep quotes and calls vetoed.
+  if((q.advice==='phrasing'||q.advice==='described') && end && !busy && !q.away && !q.uncertain &&
+     !mentioned && !control && !sideCall.test(t) && !radio.test(t) && !callContext.test(t) &&
+     !awayContext.test(t) && !titleCall.test(t) && !protectedAction.test(t) && !reported &&
+     q.dialogueOpen && q.engaged && !/你|您|贾维斯|(?:^|同学|老师|舍友|室友)(?:说|问|告诉|讲过|叫)/.test(t) &&
+     (!quote.test(t)||/^(?:老师|同学)(?:讲太|讲课|讲得)/.test(t)) &&
+     /^(?:同学|老师|室友|舍友|队友|学长|学姐|师兄|师姐)(?:发了|送了|分享了|借走|给了|讲得|讲太|讲课|上课|语速|总|老|半夜|一直|总是|每天|天天|每次|经常|不配合)/.test(t))
+     return choice('accept','正在请教如何应对一件事',{deterministic:true})
   if (!named && !mentioned && callsOut(t))return choice('away','在招呼别人或其他设备');
   if (!q.away&&!mentioned&&fresh&&!protectedAction.test(body)&&speakerPausing(body))
     return choice('stop','叫停后在说自己的安排',{returning:!!named});
   if (speaking && !q.away && !mentioned && !protectedAction.test(body) && yieldWithReason(body))
     return choice('stop','让出话头等他处理',{returning:!!named});
+  if(q.invitedReading && q.localCommand && q.dialogueOpen && q.engaged && !busy && !q.away &&
+     !q.uncertain && !control && !mentioned && !quote.test(t) && !sideCall.test(t) &&
+     !radio.test(t) && !vocative.test(t) && !protectedAction.test(body))
+    return choice('accept','完整口算或刚才追问的条件',{deterministic:true})
+  if((q.studyView||q.blankMap||q.localIllustration) && !mentioned && !control && !quote.test(t) && !sideCall.test(t) &&
+     !radio.test(t) && !vocative.test(t) && !protectedAction.test(body))
+    return choice('accept',q.blankMap?'空白导航界面':q.localIllustration?'本机电路示例':'本机练习库入口',{deterministic:true})
   const frame=utteranceFrame(body,{named:!!named,busy,fresh});
   if(frame==='person')return choice('away','句首在称呼旁人');
   if(frame==='pause'&&!q.away)return choice('stop','停下等他继续',{returning:!!named});
@@ -196,6 +294,13 @@ export function decideTurn(q) {
   if (role==='ignore')return choice('ignore','节目或附和');
   if (role==='stop' && !mentioned && !quote.test(t))return choice('stop','把话说完',{returning:!!named});
   if ((fresh||named) && !q.away && !protectedAction.test(body) && interactionQuestion(body)) return choice('accept','询问交互规则',{returning:!!named});
+  // "帮我给新开张的书店起个名字" describes writing, not moving a book.
+  // Only the local, tool-free advice handler can set this flag after a full utterance.
+  if(q.advice && end && !busy && !q.away && q.dialogueOpen && q.engaged &&
+     !mentioned && !control && !quote.test(t) && !sideCall.test(t) && !radio.test(t) &&
+     !titleCall.test(t) && !vocative.test(t) && !awayContext.test(t) &&
+     (!q.uncertain || q.first && q.advice==='mail') && (!protectedAction.test(t) || q.advice==='mail'))
+    return choice('accept','只在本机提供写法和学习思路',{deterministic:true});
   const relation=discourse(t,{named:!!named,speaking:busy,fresh,saying:q.saying});
   if (role!=='ask' && (relation==='aside'||relation==='quoted'))return choice('ignore','转述或自语');
   if (relation==='away')return choice('away','正在对人讲话');
@@ -214,13 +319,17 @@ export function decideTurn(q) {
   const aboutTask=/(?:提醒我|记一下|帮我记|帮我查|怎么|如何|为什么|有没有|几点|我的待办|设个|你能|如果|当我|下次).{0,18}(?:开会|接电话|打电话|说话|聊天|讲话|吃饭|提醒|递|拿|去|开门|关门)/.test(body);
   const directed=!named && !protectedAction.test(body) && !mentioned && !q.away ? intent(body,q) : undefined;
   const contextQuery=directed==='question'&&/^(?:那|请|我|你觉得|话说你|哎|对了|顺便问)/.test(body) || relation==='ask' && /(?:你刚|请问|帮我查|我想问|有没有|如何|怎么走|是什么|在哪|为什么)/.test(body);
-  const socialText=t.replace(arriving,'资料到达');
+  if(!named && !aboutTask && !contextQuery && handoff.test(t))return choice('away','请旁人递送物品');
+  const socialText=physicalContext(t.replace(arriving,'资料到达'));
   if (pauseForPeople&&!/^(?:如果|下次|当我|假如|怎么(?:知道|判断))/.test(body) || (!aboutTask && !contextQuery &&
       (!named && awayContext.test(leadText) || side.test(socialText) && (!named || /正在|接电话|说话|开会|聊天|别出声|打电话/.test(t)))))
     return choice('away','转向他人');
   // 引用、讲解操作文案时，句末的“停”也不能被当作指令。
   if (!named && /(?:他说|她说|书里|新闻|写着|电影|广告|字幕|歌词|台词|句子里|说了一句|举个例子|比方说|语音助手说|吐槽说).{0,44}(?:停|暂停|打住|闭嘴|助手|别再)/.test(t)) return choice('ignore','转述或节目');
-  const clarification=fresh && activeClarification(t) && !protectedAction.test(t);
+  const definition=q.termQuestion && body.length>=7 && !control &&
+    !/(?:他|她|同学|老师|朋友|爸|妈|同事|室友|小[张王李]|你说|他说|我说|刚才|转述|电影|直播|节目|视频|台词|这句话|提醒|叫我|问我|停|说过|如果|比如|假设|叫你|说的那句|什么意思.*什么)/.test(body);
+  const clarification=fresh && (activeClarification(t)||definition||
+    q.restated && end && !control && q.dialogueOpen && !q.away && !busy && !q.uncertain && !q.localCommand) && !protectedAction.test(t);
   const speech=speechControl(body,{busy,named});
   if (speech==='yield' && /(?:听到了|听懂了)/.test(body) && !mentioned)return choice('stop','结束本轮播报',{returning:!!named});
   if (mentioned || !returning && (about.test(t) || (!named && role!=='ask' && quote.test(t) && !clarification && !repair.test(t) && !follows(q)))) return choice('ignore','转述或提及');
@@ -286,6 +395,11 @@ export function decideTurn(q) {
     /^(?:再|接着|那[个就再你]?|还有|上一|下一|换成|用|继续|比如|展开|然后呢|为什么|怎么|还有呢|刚才|具体|详细|所以|不对|举个|比方说|就这个|还是|可不可以)/.test(t))) return choice('accept','承接前文');
   if (!busy && topic.test(t) && question.test(t)) return choice('accept','有明确对象的问题');
   if (!busy && /^(?:你好|早上好|晚上好|早安|晚安|在吗|在不在|听得到吗|先这样|退下吧|拜拜|再见|休息吧|今天有什么安排)$/.test(t)) return choice('accept','招呼或结束');
+  // If a recent quiz or draft is clearly being revised, allow a local reply
+  // only. Do not lower the threshold for commands, background or stale turns.
+  if(q.localFollow && !busy && !named && !q.uncertain && !control && !mentioned &&
+     !quote.test(t) && linkedText(q.text,q.asked))
+    return choice('accept','接着上题或上段讲解',{followSpeech:true});
   return choice('ignore','没有足够的指向证据');
 }
 
@@ -341,11 +455,11 @@ export class LocalAttention {
     if(r.deterministic) return r;
     if(q.final!==false && r.action==='accept' && r.mine) {
       const body=addressed(norm(q.text),q)?.rest;
-      if(body?.length>=6 && body.length<=160 && /[\u3400-\u9fff]/.test(body) &&
+      if(!q.explicitGuidance && body?.length>=6 && body.length<=160 && /[\u3400-\u9fff]/.test(body) &&
           !/^(?:请|你帮|帮我(?:查|搜|调|改|设|把|看|记|算)|我想问|我问你|回来|接着|我回来了|不对|重新|麻烦你|继续|告诉我|请问)/.test(body)){
         try{
           const score=await this.model.mention?.(body);
-          if(Number.isFinite(score) && score >= this.model.threshold?.(q.namedOnly ? 'called' : 'auto'))
+          if(Number.isFinite(score) && score>=this.model.threshold?.(q.namedOnly?'called':'auto'))
             return choice(q.away?'ignore':'away','可能在向旁人描述助手');
         }catch{/* 本机语言资源缺失时沿用静态判断 */}
       }

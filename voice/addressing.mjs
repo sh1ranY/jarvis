@@ -82,9 +82,14 @@ export function follows({ text, saying, asked }) {
   return false;
 }
 
+// Same predicate for turn-taking, private PCM preparation and math-only
+// corroboration. The native recorder already distinguishes a second Jarvis.
+export function otherInputs(apps=[],native=true) {
+  return apps.filter(a => !/^(贾维斯|jarvis)$/i.test(a) &&
+    (native || !/^(Safari|Google Chrome|Chrome|Arc|Firefox|Microsoft Edge|Brave Browser|Chromium|Opera|Vivaldi|Zen)( |$)/i.test(a)))
+}
 export function microphones(s, apps = []) {
-  const names = s.local ? apps.filter(a => !/^(贾维斯|jarvis)$/i.test(a) &&
-    (s.native || !/^(Safari|Google Chrome|Chrome|Arc|Firefox|Microsoft Edge|Brave Browser|Chromium|Opera|Vivaldi|Zen)( |$)/i.test(a))) : [];
+  const names = s.local ? otherInputs(apps,s.native===true) : [];
   const now = Date.now();
   s.mics = new Map(names.map(a => [a, s.mics?.get(a) ?? Math.max(now, (s.addressed || 0) + 1)]));
   return { apps: [...s.mics.keys()], appsNew: [...s.mics.values()].some(at => at > (s.addressed || 0)) };

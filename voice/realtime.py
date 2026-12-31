@@ -24,11 +24,13 @@ class WebSocket(Protocol):
 from audio_engine import WakeWordDetector, normalize_stem_transcript
 from endpoint_policy import SOFT_MS, commit_silence_ms, stable_pause
 from words import Vocabulary
-from focus import Preview, settle, terms, topic, reviewable, framed
+from first_sentence import FirstSentence, use_or_render
+from speech_pipe import SpeechStream
+from focus import Preview, after_correction, settle, terms, topic, reviewable, framed
 from quick_voice import VoiceLines
-from output_guard import occupied
 from mic_users import recording_apps
-from output_guard import OutputGuard
+from output_guard import OutputGuard, occupied
+from stop_gate import StopOnly
 from sentence_audio import Sentences, play_voice, edge_quiet_ms, paragraph_pause_ms
 from local_asr import safe_repair
 
@@ -120,6 +122,8 @@ class RTSession:
         self._pause = None
         self._utt = ""
         self.preview = Preview()
+        self._first_sentence = FirstSentence()
+        self._stop_gate = StopOnly()
         self._level_n = 0
         self._last_voice = time.monotonic()
         self._speech_end = 0.0      # 最后一帧人声的时刻
@@ -190,6 +194,8 @@ class RTSession:
 
     async def set_state(self, state: str, reason: str = "") -> None:
         self._held = None
+        if state != 'speaking':
+            self._stop_gate.reset()
         if state == "standby":
             self._acoustic_wake = False
             self.preview.invited_until = 0.
@@ -212,7 +218,9 @@ class RTSession:
         await self.send(msg)
         await self.hub.to_brain(msg)
 
-    def _reset_utt(self) -> None:
+    def _reset_utt(self, *, committed=False) -> None:
+        if not committed:
+            self._first_sentence.clear()
         self.preview.clear()
         if self._watch:
             self._watch.cancel()
@@ -256,7 +264,13 @@ class RTSession:
             await self.send(lvl)
 
         if gated:
-            # 没有回声消除：贾维斯说话时不听，免得把自己的声音当成你在说话
+            # Without echo cancellation, the visible host can accept a near-field
+            # stop in auto mode. Never send these samples to the dialogue path.
+            if (speaking and self.hub.settings.get('bargeIn', 'auto') == 'auto'
+                    and self.preview.enabled and self._turn and not self._frozen_at):
+                self._stop_gate.watch(self, f32, rms)
+            else:
+                self._stop_gate.reset()
             if self._in_speech or self._chunks:
                 await self._ignore()
             self._preroll.clear()
@@ -299,6 +313,7 @@ class RTSession:
                     # 预录帧只属于这句话。快速接话时不能把上句的开头再送进识别器。
                     self._preroll.clear()
                     self._silence = 0
+                    self._first_sentence.clear()
                     self._soft = None
                     self._soft_started = False
                     self._soft_token += 1
@@ -339,6 +354,7 @@ class RTSession:
             self._sealed = self._soft_started = True
             self._cut_quiet = 0
             self._soft_token += 1
+            self._first_sentence.clear()
             self._soft = None
             if self._answer and not self._answer.done():
                 self._answer.cancel()
@@ -365,6 +381,7 @@ class RTSession:
                 if self._answer and not self._answer.done():
                     self._answer.cancel()
                 self._answer = None
+                self._first_sentence.clear()
                 self._soft = None
                 self._soft_started = False
                 self._soft_token += 1
@@ -709,6 +726,8 @@ class RTSession:
             # reliably. Let a correction join the instruction before dispatch.
             if direct and not force and topic(text,standby=True,final=True) in ("desktop","media"):
                 commit_ms=max(commit_ms,1120)
+        if self.preview.enabled and not force:
+            commit_ms = after_correction(text, commit_ms)
         self._soft = dict(apps=apps,named=named,uncertain=uncertain,during=self._during,
                           text=text,commitMs=commit_ms,asrMs=asr_ms,speechMs=int(speech_ms),
                           direct=direct,corroborated=verified)
@@ -729,7 +748,8 @@ class RTSession:
             return
         apps = list(dict.fromkeys([*soft["apps"], *current]))
         text, utt = soft["text"], self._utt
-        self._reset_utt()
+        self._first_sentence.commit(utt, occupied("native", apps))
+        self._reset_utt(committed=True)
         self.vad.reset()
         self._pending = (utt, text)
         self._commit_at = now
@@ -841,6 +861,7 @@ class RTSession:
         if not self._pending or self._pending[0] != utt:
             return
         _, text = self._pending
+        self._first_sentence.clear()
         self._pending = None
         self._await_first_audio = False
         self._last_voice = self._engaged
@@ -909,6 +930,8 @@ class RTSession:
         await self.hub.to_brain({"t": "other_input", "session": self.sid, "turn": turn})
 
     async def cancel(self, turn: str, reason: str = "cancel") -> None:
+        self._first_sentence.clear()
+        self._stop_gate.reset()
         self._output_guard.stop()
         self._scopes.clear()
         self._metric_waiting = None
@@ -928,6 +951,8 @@ class RTSession:
 
     # ---- 下行语音 ----
     def _ready_line(self, text):
+        if self.hub.settings.get("speechMode") == "dialogue" and self.hub.speaker:
+            return text in self.hub.speaker.lines or self._first_sentence.line == text
         return (self.hub.settings.get("speechMode") == "instant" or
                 self.hub.voice_lines.lookup(text,self.hub.voice_config()) is not None)
 
@@ -977,14 +1002,19 @@ class RTSession:
         t0 = time.monotonic()
         voice = self.hub.voice_config()
         instant = self.hub.settings.get("speechMode") == "instant"
-        prepared = not instant and self.hub.sentence_playback and self.hub.voice_lines.lookup(text,voice)
-        tts = self.hub.breeze if prepared else await self.hub.pick_tts()
+        dialogue = self.hub.speaker if self.hub.settings.get("speechMode") == "dialogue" else None
+        if dialogue:
+            prepared = self.hub.sentence_playback and dialogue.lines.get(text)
+            tts = await self.hub.pick_tts()
+        else:
+            prepared = not instant and self.hub.sentence_playback and self.hub.voice_lines.lookup(text,voice)
+            tts = self.hub.breeze if prepared else await self.hub.pick_tts()
         if self._closed or turn in self._cancelled:
             return
         first = True
         seg: Optional[Dict[str, Any]] = None
 
-        whole = self.hub.sentence_playback and (tts.name == "breeze" or instant)
+        whole = self.hub.sentence_playback and (tts.name == "breeze" or instant or dialogue is not None)
         buffered = (whole and not prepared and not filler and tts.name == "breeze" and
                     self.hub.settings.get("speechMode") == "balanced")
         clauses = [len(c) * self.hub.ms_per_char for c in re.split(r"[，,。；;：:！？!?、]+", text) if c.strip()]
@@ -1147,8 +1177,10 @@ class RTSession:
                 if prepared:
                     await publish(prepared)
                     return
+                pending, _ = self._first_sentence.take(turn, text, tts)
+                stream = use_or_render(pending, tts, text, voice, lambda: None)
                 self._render_task=asyncio.create_task(play_voice(
-                    tts.stream(text,voice), text if buffered else None, publish, time.monotonic, t0,
+                    stream, text if buffered else None, publish, time.monotonic, t0,
                     continuing=self._q.qsize()>1 or self._sentences.pending is not None))
                 try:
                     async with asyncio.timeout(100):
@@ -1237,6 +1269,7 @@ class RTSession:
         self.preview.clear()
         await self._duck(False)
         self._closed = True
+        self._stop_gate.reset()
         self._reset_utt()
         self._output_guard.stop()
         self._scopes.clear()
@@ -1248,12 +1281,15 @@ class RTSession:
 # 中枢
 # ----------------------------------------------------------------------------
 class RealtimeHub:
-    def __init__(self, get_state: Callable[[], Any], *, synthesizer=None, fallback=None, voice_lines=None) -> None:
+    def __init__(self, get_state: Callable[[], Any], *, synthesizer=None, fallback=None, voice_lines=None, speaker=None) -> None:
         self._get_state = get_state
         self.sessions: Dict[str, RTSession] = {}
         self.brain: Optional[WebSocket] = None
         # 待机筛唤醒词只用快速转写。正式接话时优先本机双路核对，可用 JARVIS_RT_ASR 指定单引擎。
         self.asr_pref = os.environ.get("JARVIS_RT_ASR", "adaptive")
+        # Explicit host injection only. The caller owns this optional worker
+        # and closes it after the last session, including failed startups.
+        self.speaker = speaker
         self.breeze = synthesizer or NoSynthesizer()
         self.say_tts = fallback or NoSynthesizer()
         # Default to continuous sentences. "stream" is the explicit legacy mode.
@@ -1311,11 +1347,16 @@ class RealtimeHub:
 
     async def pick_tts(self) -> Any:
         if self.settings.get("speechMode") == "instant": return self.say_tts
+        if self.speaker and self.settings.get("speechMode") == "dialogue" and self.speaker.ready:
+            return SpeechStream(self.speaker, self.say_tts, self.speaker.persona)
         return self.breeze if await self.breeze.healthy() else self.say_tts
 
     async def _prewarm_voice(self, voice: Dict[str, Any]) -> None:
         """空跑一句，把语音模型和这个声音的参考前缀热好。
         实测：换声音后、或闲置一分钟以上，第一句话的首包从约 0.2 秒变成约 0.8 秒。"""
+        if self.speaker and self.settings.get("speechMode") == "dialogue":
+            self.speaker.warm()
+            return
         if self.settings.get("speechMode") == "instant" or self._warming or self.breeze.streams:  # 正在说话就不用预热，免得抢语音模型
             return
         self._warming = True
@@ -1395,6 +1436,15 @@ class RealtimeHub:
                 asyncio.create_task(self._prewarm_voice(new_voice))
             return
         if t == "settings":
+            if "bargeIn" in msg and msg["bargeIn"] != self.settings.get("bargeIn"):
+                for session in self.sessions.values():
+                    session._stop_gate.reset()
+            mode = msg.get("speechMode")
+            if mode and mode != self.settings.get("speechMode"):
+                for session in self.sessions.values():
+                    session._first_sentence.clear()
+                if mode == "dialogue" and self.speaker:
+                    self.speaker.warm()
             if msg.get("speechMode")=="instant" and self.settings.get("speechMode")!="instant":
                 local = getattr(self.say_tts, "local", None)
                 if local is not None:
@@ -1416,9 +1466,17 @@ class RealtimeHub:
                     s._reset_utt()
                     s._preroll.clear()
                 if not s.preview.enabled:
+                    s._stop_gate.reset()
+                    s._first_sentence.clear()
                     s.preview.library_until=0.
                     s.preview.clear()
+            elif t == "prepare_first" and sid and self.speaker is not None:
+                s._first_sentence.start(s, msg)
             elif t == "say":
+                if sid:
+                    s._first_sentence.confirm(msg)
+                else:
+                    s._first_sentence.clear()
                 text = str(msg.get("text") or "").strip()
                 if text:
                     s.say(str(msg.get("turn") or ""), text, filler=bool(msg.get("filler")), mic_scope=msg.get("micScope"))

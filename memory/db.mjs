@@ -121,29 +121,33 @@ export function initialiseSchema(db) {
 export function insertChunksBatch(db, chunks, opts = {}) {
   if (!chunks || !chunks.length) return 0;
   const skipFts = Boolean(opts.skipFts);
-  const findRowid = db.prepare(`SELECT rowid FROM chunks WHERE id = ?`);
+  // A chunk's rowid links both FTS tables. REPLACE allocates a different
+  // rowid and can skip the DELETE trigger for the old catalog entry.
   const upsertChunk = db.prepare(`
-    INSERT OR REPLACE INTO chunks (
+    INSERT INTO chunks (
       id, doc_id, source_type, source_path, corpus_file, project, title, heading_path,
       speaker, speaker_label, timestamp, timestamp_ms, chunk_index, text, fts_text,
       char_count, meta_json, ingested_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      doc_id=excluded.doc_id, source_type=excluded.source_type, source_path=excluded.source_path,
+      corpus_file=excluded.corpus_file, project=excluded.project, title=excluded.title,
+      heading_path=excluded.heading_path, speaker=excluded.speaker, speaker_label=excluded.speaker_label,
+      timestamp=excluded.timestamp, timestamp_ms=excluded.timestamp_ms, chunk_index=excluded.chunk_index,
+      text=excluded.text, fts_text=excluded.fts_text, char_count=excluded.char_count,
+      meta_json=excluded.meta_json, ingested_at=excluded.ingested_at
+    RETURNING rowid AS rid
   `);
-  const delFtsByRowid = db.prepare(`DELETE FROM chunks_fts WHERE rowid = ?`);
   const insFtsWithRowid = db.prepare(`
-    INSERT INTO chunks_fts (rowid, chunk_id, title, heading_path, project, speaker, fts_text)
+    INSERT OR REPLACE INTO chunks_fts (rowid, chunk_id, title, heading_path, project, speaker, fts_text)
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
 
   db.exec('SAVEPOINT batch');
   try {
     for (const c of chunks) {
-      if (!skipFts) {
-        const oldRow = findRowid.get(c.id);
-        if (oldRow?.rowid) delFtsByRowid.run(oldRow.rowid);
-      }
       const ftsPayload = c.fts_text || buildFtsText(`${c.title || ''} ${c.heading_path || ''} ${c.project || ''} ${c.text}`);
-      const res = upsertChunk.run(
+      const {rid} = upsertChunk.get(
         c.id,
         c.doc_id,
         c.source_type,
@@ -164,9 +168,8 @@ export function insertChunksBatch(db, chunks, opts = {}) {
         c.ingested_at || new Date().toISOString()
       );
       if (!skipFts) {
-        const newRowid = Number(res.lastInsertRowid) || findRowid.get(c.id)?.rowid;
         insFtsWithRowid.run(
-          newRowid,
+          rid,
           c.id,
           buildFtsText(c.title || ''),
           buildFtsText(c.heading_path || ''),

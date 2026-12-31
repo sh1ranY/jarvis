@@ -175,8 +175,9 @@ class Pipe(unittest.TestCase):
             target=Path(td)/'helper'
             fd=os.open(target,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o700)
             with os.fdopen(fd,'w') as fp:
-                fp.write('#!'+sys.executable+'\nimport json,sys,time\n'+src+'\n')
-            svc=InstalledSpeech(target,timeout=.55,cooldown=2)
+                fp.write('import json,sys,time\n'+src+'\n')
+            # The checkout or virtual environment may contain spaces.
+            svc=InstalledSpeech(sys.executable,timeout=.55,cooldown=2,args=('-B',str(target)))
             data=np.zeros(40000,dtype=np.float32)
             try:
                 self.assertIsNone(svc.submit(np.zeros(41*16000,dtype=np.float32)))
